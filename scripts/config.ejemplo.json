@@ -1,0 +1,31 @@
+{
+  "cuentas": [
+    {
+      "host": "imap.gmail.com",
+      "user": "[correo retirado]",
+      "password": "xxxx xxxx xxxx xxxx"
+    },
+    {
+      "host": "imap-mail.outlook.com",
+      "user": "[correo retirado]",
+      "password": "tu-contraseña-normal"
+    },
+    {
+      "host": "imap-mail.outlook.com",
+      "user": "[correo retirado]",
+      "password": "tu-contraseña-normal"
+    },
+    {
+      "host": "imap.titan.email",
+      "user": "direccion@sm-academia.com",
+      "password": "tu-contraseña-normal"
+    },
+    {
+      "host": "imap.titan.email",
+      "user": "[correo retirado]",
+      "password": "tu-contraseña-normal"
+    }
+  ],
+  "google_sa_json": "ruta/a/tu/cuenta-servicio.json",
+  "dias_atras": 60
+}
