@@ -2032,7 +2032,9 @@ function modalAlumno(a) {
     </div>`;
   }
 
-  const _centros = [...new Set((DB.alumnos||[]).map(a2=>(a2.CENTRO||'').trim().toUpperCase()).filter(Boolean))].sort();
+  const _base = ['CEIP ATLÁNTIDA','CEIP ESCALERITAS'];
+  [...new Set((DB.alumnos||[]).filter(a2=>esExtraescolar(a2.LINEA||'')).map(a2=>(a2.CENTRO||'').trim().toUpperCase()).filter(Boolean))].forEach(c=>{ if(!_base.includes(c)) _base.push(c); });
+  const _centros = _base.sort();
   const _centroActual = (a.CENTRO||'').trim().toUpperCase();
   const _isNuevoCentro = _centroActual && !_centros.includes(_centroActual);
   const _opsCentros = _centros.map(c=>`<option value="${esc(c)}" ${c===_centroActual&&!_isNuevoCentro?'selected':''}>${esc(c)}</option>`).join('');
@@ -2096,6 +2098,12 @@ function modalAlumno(a) {
 function toggleCentroAlumno() {
   const linea = document.getElementById('a-linea')?.value || '';
   const wrap  = document.getElementById('wrap-centro-alumno');
+  if (wrap) wrap.style.display = esExtraescolar(linea) ? '' : 'none';
+}
+
+function togglePreCentro() {
+  const linea = document.getElementById('pre-linea')?.value || '';
+  const wrap  = document.getElementById('wrap-pre-centro');
   if (wrap) wrap.style.display = esExtraescolar(linea) ? '' : 'none';
 }
 
@@ -2529,10 +2537,17 @@ function modalNuevaPreinscripcion() {
       <div class="field"><label>Actividad de interés</label>
         <select id="pre-act"><option value="">— Seleccionar —</option>${actOpts}</select></div>
       <div class="field"><label>Línea</label>
-        <select id="pre-linea">
+        <select id="pre-linea" onchange="togglePreCentro()">
           <option value="EXTRAESCOLARES">SM Extraescolares</option>
           <option value="FUTBOL">SM Fútbol</option>
         </select></div>
+      <div class="field" id="wrap-pre-centro">
+        <label>Centro escolar</label>
+        <select id="pre-centro">
+          <option value="">— Selecciona —</option>
+          ${(() => { const b=['CEIP ATLÁNTIDA','CEIP ESCALERITAS']; [...new Set((DB.actividades||[]).map(x=>(x.CENTRO||'').trim()).filter(Boolean))].forEach(c=>{if(!b.includes(c))b.push(c);}); return b.sort().map(c=>`<option value="${c}">${c}</option>`).join(''); })()}
+        </select>
+      </div>
       <div class="field" style="grid-column:span 2"><label>Observaciones / notas del correo</label>
         <textarea id="pre-notas" style="height:70px" placeholder="Pega aquí el contenido del correo o añade notas…"></textarea></div>
     </div>`,
@@ -2556,6 +2571,7 @@ function guardarPreinscManual() {
     'TELÉFONO_TUTOR':  document.getElementById('pre-tel')?.value.trim()||'',
     ACTIVIDAD_INTERES: document.getElementById('pre-act')?.value||'',
     LINEA:             document.getElementById('pre-linea')?.value||'EXTRAESCOLARES',
+    CENTRO:            esExtraescolar(document.getElementById('pre-linea')?.value||'') ? (document.getElementById('pre-centro')?.value||'') : '',
     NOTAS:             document.getElementById('pre-notas')?.value.trim()||'',
     ESTADO:            'RECIBIDA',
     CANAL:             'MANUAL',
@@ -3393,7 +3409,9 @@ function _rcActEntryHtml(aluIdx, actIdx) {
 function _aluCardHtml(aluIdx) {
   const cursos = ['INFANTIL 3 AÑOS','INFANTIL 4 AÑOS','INFANTIL 5 AÑOS','1º PRIMARIA','2º PRIMARIA','3º PRIMARIA','4º PRIMARIA','5º PRIMARIA','6º PRIMARIA','1º ESO','2º ESO','3º ESO','4º ESO','AULA ENCLAVE'];
   const opsCursos = cursos.map(c => '<option value="' + c + '">' + c + '</option>').join('');
-  const centros = [...new Set((DB.alumnos||[]).map(a=>(a.CENTRO||'').trim().toUpperCase()).filter(Boolean))].sort();
+  const _rcBase = ['CEIP ATLÁNTIDA','CEIP ESCALERITAS'];
+  [...new Set((DB.alumnos||[]).filter(a=>esExtraescolar(a.LINEA||'')).map(a=>(a.CENTRO||'').trim().toUpperCase()).filter(Boolean))].forEach(c=>{ if(!_rcBase.includes(c)) _rcBase.push(c); });
+  const centros = _rcBase.sort();
   const opsCentros = centros.map(c => '<option value="' + esc(c) + '">' + esc(c) + '</option>').join('');
   return '<div class="alu-card" data-alu="' + aluIdx + '" style="border:1.5px solid var(--border2);border-radius:10px;padding:14px;margin-bottom:12px;position:relative">'
     + (aluIdx > 0 ? '<button type="button" onclick="quitarAluCard(' + aluIdx + ')" style="position:absolute;top:10px;right:10px;background:none;border:none;cursor:pointer;font-size:18px;color:var(--text3)" title="Eliminar alumno">×</button>' : '')
