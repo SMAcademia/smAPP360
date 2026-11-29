@@ -13622,7 +13622,22 @@ function listados() {
     )
     .sort((a,b) => (a.NOMBRE||'').localeCompare(b.NOMBRE||'','es'));
 
-  // Estado: qué actividades están seleccionadas (por defecto todas)
+  // Centros disponibles en actsDisp (base + extras)
+  const _base = ['CEIP ATLÁNTIDA','CEIP ESCALERITAS'];
+  [...new Set(actsDisp.map(a=>(a.CENTRO||'').trim()).filter(Boolean))].forEach(c=>{ if(!_base.includes(c)) _base.push(c); });
+  const centrosDisp = _base.sort();
+  const mostrarFiltroCentro = centrosDisp.length > 1;
+
+  // Filtro activo
+  let filtroCentro = 'TODOS';
+
+  // actsVis: actividades visibles según centro seleccionado
+  function actsVis() {
+    if (filtroCentro === 'TODOS') return actsDisp;
+    return actsDisp.filter(a => (a.CENTRO||'').trim() === filtroCentro);
+  }
+
+  // Estado: qué actividades están seleccionadas (por defecto todas visibles)
   let selIds = new Set(actsDisp.map(a => String(a.ID)));
 
   function aluDeAct(actId) {
@@ -13700,7 +13715,9 @@ function listados() {
   }
 
   function toggleAll(on) {
-    selIds = on ? new Set(actsDisp.map(a=>String(a.ID))) : new Set();
+    const vis = actsVis();
+    if (on) { vis.forEach(a => selIds.add(String(a.ID))); }
+    else     { vis.forEach(a => selIds.delete(String(a.ID))); }
     document.querySelectorAll('.lst-chk').forEach(el => { el.checked = on; });
     renderContent();
   }
@@ -13726,35 +13743,62 @@ function listados() {
           ${sub?`<p style="font-size:11px;color:#666;margin:0 0 6px">${esc(sub)}</p>`:'<div style="margin-bottom:6px"></div>'}
           <table>${thead}<tbody>${alus.map(filaAlu).join('')}</tbody></table>`;
       });
-    const tit = activas.length === actsDisp.length ? 'Listado completo de alumnos — SM Extraescolares'
-      : 'Listado de alumnos — '+ activas.map(id=>actsDisp.find(a=>String(a.ID)===id)?.NOMBRE||id).join(', ');
+    const centroLabel = filtroCentro !== 'TODOS' ? ` · ${filtroCentro}` : '';
+    const tit = activas.length === actsDisp.length ? `Listado completo de alumnos — SM Extraescolares${centroLabel}`
+      : 'Listado de alumnos — '+ activas.map(id=>actsDisp.find(a=>String(a.ID)===id)?.NOMBRE||id).join(', ') + centroLabel;
     exportarPDF(tit, bodyHtml);
   };
 
-  // Chips de filtro por actividad
-  const chkItems = actsDisp.map(a =>
-    `<label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;cursor:pointer;padding:3px 8px;background:var(--bg2);border:1px solid var(--border);border-radius:20px;user-select:none">
-      <input type="checkbox" class="lst-chk" data-id="${esc(String(a.ID))}" checked
-        onchange="window._lstToggle('${esc(String(a.ID))}',this.checked)"
-        style="width:12px;height:12px;accent-color:var(--green);flex-shrink:0">
-      ${esc(a.NOMBRE)}
-    </label>`
-  ).join('');
+  function buildChips() {
+    return actsVis().map(a =>
+      `<label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;cursor:pointer;padding:3px 8px;background:var(--bg2);border:1px solid var(--border);border-radius:20px;user-select:none">
+        <input type="checkbox" class="lst-chk" data-id="${esc(String(a.ID))}" ${selIds.has(String(a.ID))?'checked':''}
+          onchange="window._lstToggle('${esc(String(a.ID))}',this.checked)"
+          style="width:12px;height:12px;accent-color:var(--green);flex-shrink:0">
+        ${esc(a.NOMBRE)}
+      </label>`
+    ).join('');
+  }
+
+  function renderChips() {
+    const el = document.getElementById('lst-chips');
+    if (el) el.innerHTML = buildChips();
+    renderContent();
+  }
 
   document.getElementById('topbar-actions').innerHTML = '';
   topbarBtn('↓ Descargar PDF', () => window._lstDescargarPDF(), 'btn-secondary');
 
+  const centroSelect = mostrarFiltroCentro ? `
+    <div style="display:flex;align-items:center;gap:8px;padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid var(--border)">
+      <span style="font-size:11px;font-weight:700;color:var(--text3);text-transform:uppercase;letter-spacing:.06em;white-space:nowrap">Centro</span>
+      <select id="lst-centro" style="padding:5px 10px;border:1.5px solid var(--border2);border-radius:6px;font-size:13px">
+        <option value="TODOS">Todos los centros</option>
+        ${centrosDisp.map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join('')}
+      </select>
+    </div>` : '';
+
   render(`<div style="display:grid;gap:14px">
     <div class="card" style="padding:12px 16px">
+      ${centroSelect}
       <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap">
         <span style="font-size:11px;font-weight:700;color:var(--text3);text-transform:uppercase;letter-spacing:.06em">Filtrar actividades</span>
         <button class="btn btn-sm btn-secondary" onclick="window._listadosTodos(true)" style="font-size:11px;padding:2px 8px">Todas</button>
         <button class="btn btn-sm btn-secondary" onclick="window._listadosTodos(false)" style="font-size:11px;padding:2px 8px">Ninguna</button>
       </div>
-      <div style="display:flex;flex-wrap:wrap;gap:6px">${chkItems}</div>
+      <div id="lst-chips" style="display:flex;flex-wrap:wrap;gap:6px">${buildChips()}</div>
     </div>
     <div id="lst-content"></div>
   </div>`);
+
+  if (mostrarFiltroCentro) {
+    document.getElementById('lst-centro').addEventListener('change', e => {
+      filtroCentro = e.target.value;
+      // Al cambiar centro: seleccionar todas las actividades del nuevo centro
+      selIds = new Set(actsVis().map(a => String(a.ID)));
+      renderChips();
+    });
+  }
 
   window._listadosTodos = toggleAll;
   renderContent();
