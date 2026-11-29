@@ -2762,8 +2762,15 @@ function inscripciones() {
     exportarPDF('Inscripciones', kH+`<table><thead><tr><th>Alumno</th><th>Actividad</th><th>Línea</th><th>Días</th><th>Horario</th><th>Precio</th><th>Forma pago</th><th>Alta</th><th>Estado</th></tr></thead><tbody>${filas||'<tr><td colspan="9">Sin datos</td></tr>'}</tbody></table>`);
   }, 'btn-secondary');
 
-  let filtroLinea = 'TODAS';
-  let filtroEst   = 'ACTIVA';
+  let filtroLinea   = 'TODAS';
+  let filtroEst     = 'ACTIVA';
+  let filtroCentro  = 'TODAS';
+
+  const _centrosActs = () => {
+    const base = ['CEIP ATLÁNTIDA','CEIP ESCALERITAS'];
+    [...new Set((DB.actividades||[]).map(a=>(a.CENTRO||'').trim()).filter(Boolean))].forEach(c=>{ if(!base.includes(c)) base.push(c); });
+    return base.sort();
+  };
 
   const render_ = () => {
     const lista = DB.inscripciones.filter(i => {
@@ -2771,7 +2778,12 @@ function inscripciones() {
         || (filtroLinea === 'FUTBOL' && esFutbol(i.LINEA||''))
         || (filtroLinea === 'EXTRAESCOLARES' && esExtraescolar(i.LINEA||''));
       const est = filtroEst === 'TODAS' || String(i.ESTADO||'').toUpperCase() === filtroEst;
-      return linea && est;
+      const centro = filtroCentro === 'TODAS' || (() => {
+        const act = DB.actividades.find(a => String(a.ID) === String(i.ID_ACTIVIDAD));
+        const aluCentro = (DB.alumnos.find(a => String(a.ID_ALUMNO) === String(i.ID_ALUMNO))?.CENTRO||'').trim();
+        return (act?.CENTRO||'').trim() === filtroCentro || aluCentro === filtroCentro;
+      })();
+      return linea && est && centro;
     });
 
     const totFut  = DB.inscripciones.filter(i=>esFutbol(i.LINEA||'')).length;
@@ -2817,6 +2829,10 @@ function inscripciones() {
               <option value="FUTBOL">⚽ SM Fútbol</option>
               <option value="EXTRAESCOLARES">🎒 Extraescolares</option>
             </select>
+            <select id="fl-centro" style="padding:8px 12px;border:1.5px solid var(--border2);border-radius:6px">
+              <option value="TODAS">Todos los centros</option>
+              ${_centrosActs().map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join('')}
+            </select>
             <select id="fl-est" style="padding:8px 12px;border:1.5px solid var(--border2);border-radius:6px">
               <option value="ACTIVA">Activas</option>
               <option value="PENDIENTE">⏳ Pendientes</option>
@@ -2834,10 +2850,12 @@ function inscripciones() {
         </div>
       </div>`);
 
-    document.getElementById('fl-linea').value = filtroLinea;
-    document.getElementById('fl-est').value   = filtroEst;
-    document.getElementById('fl-linea').onchange = e => { filtroLinea = e.target.value; render_(); };
-    document.getElementById('fl-est').onchange   = e => { filtroEst   = e.target.value; render_(); };
+    document.getElementById('fl-linea').value   = filtroLinea;
+    document.getElementById('fl-centro').value  = filtroCentro;
+    document.getElementById('fl-est').value     = filtroEst;
+    document.getElementById('fl-linea').onchange  = e => { filtroLinea  = e.target.value; render_(); };
+    document.getElementById('fl-centro').onchange = e => { filtroCentro = e.target.value; render_(); };
+    document.getElementById('fl-est').onchange    = e => { filtroEst    = e.target.value; render_(); };
   };
   render_();
 }
