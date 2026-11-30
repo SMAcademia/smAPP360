@@ -4494,6 +4494,23 @@ function _comFamilias() {
   }).filter(Boolean).sort((a,b)=>a.nombre.localeCompare(b.nombre));
 }
 
+// Packs CEIP ATLÁNTIDA: precio fijo según combinación de servicios.
+// Sin descuento hermanos sobre el precio de pack.
+const _ATL_PACKS = [
+  { test: (t,td,f) => t && td && f,  precio: 70, nombre: 'Pack Completo' },
+  { test: (t,td,f) => t && td && !f, precio: 50, nombre: 'Pack Conciliación' },
+  { test: (t,td,f) => !t && td && f, precio: 45, nombre: 'Fútbol + Tardía' },
+];
+
+function _atlPack(atlIns) {
+  const nombres = atlIns.map(x => sinTildes((x.act.NOMBRE||'').toUpperCase()));
+  const hasTemp = nombres.some(n => n.includes('TEMPRANA'));
+  const hasTard = nombres.some(n => n.includes('TARDIA'));
+  const hasFut  = nombres.some(n => n.includes('FUTBOL'));
+  const pack = _ATL_PACKS.find(p => p.test(hasTemp, hasTard, hasFut));
+  return pack || null;
+}
+
 function _comImporte(cliId, aluIds, inscsRel) {
   // Primero: pagos pendientes existentes para este mes
   const pend = DB.pagos.filter(p => {
@@ -4506,35 +4523,58 @@ function _comImporte(cliId, aluIds, inscsRel) {
     const cpts  = [...new Set(pend.map(p=>p.SERVICIO).filter(Boolean))];
     return { importe: total, concepto: cpts.join(' + ') };
   }
-  // Calcular desde inscripciones con regla bono; luego descuento hermanos al 2º+
+
+  // Calcular desde inscripciones, con detección de packs Atlántida
   const perAlu = aluIds.map(aluId => {
     const aluIns = inscsRel.filter(i=>String(i.ID_ALUMNO)===aluId)
       .map(i=>({ ins:i, act: DB.actividades.find(a=>String(a.ID)===String(i.ID_ACTIVIDAD)) }))
       .filter(x=>x.act);
-    // Excluir bonos de sesiones (prepago) del cobro mensual
     const aluInsMens = aluIns.filter(x=>!esBonoUsos(x.act.NOMBRE||''));
-    const bonoX  = aluInsMens.find(x=>/bono/i.test(sinTildes(x.act.NOMBRE||'')));
-    const hayRec = aluInsMens.some(x=>/recogida/i.test(sinTildes(x.act.NOMBRE||'')));
-    let sub = 0; const cpts = [];
+
+    // Separar actividades Atlántida del resto
+    const atlIns   = aluInsMens.filter(x => (x.act.CENTRO||'').trim() === 'CEIP ATLÁNTIDA');
+    const otherIns = aluInsMens.filter(x => (x.act.CENTRO||'').trim() !== 'CEIP ATLÁNTIDA');
+
+    let sub = 0; const cpts = []; let esPack = false;
+
+    // — Atlántida: intentar pack; si no, sumar precios individuales
+    if (atlIns.length) {
+      const pack = _atlPack(atlIns);
+      if (pack) {
+        sub += pack.precio;
+        cpts.push(pack.nombre);
+        esPack = true;
+      } else {
+        for (const {ins,act} of atlIns) {
+          sub += parseFloat(ins.PRECIO_ACORDADO||act.PRECIO||0) * (1 - parseFloat(ins.DESCUENTO||0)/100);
+          cpts.push(act.NOMBRE);
+        }
+      }
+    }
+
+    // — Resto de actividades: regla bono existente
+    const bonoX  = otherIns.find(x=>/bono/i.test(sinTildes(x.act.NOMBRE||'')));
+    const hayRec = otherIns.some(x=>/recogida/i.test(sinTildes(x.act.NOMBRE||'')));
     if (bonoX && hayRec) {
-      const p = parseFloat(bonoX.ins.PRECIO_ACORDADO||bonoX.act.PRECIO||0);
-      const d = parseFloat(bonoX.ins.DESCUENTO||0);
-      sub = p*(1-d/100);
+      sub += parseFloat(bonoX.ins.PRECIO_ACORDADO||bonoX.act.PRECIO||0) * (1 - parseFloat(bonoX.ins.DESCUENTO||0)/100);
       cpts.push(bonoX.act.NOMBRE);
     } else {
-      for (const {ins,act} of aluInsMens) {
-        const p = parseFloat(ins.PRECIO_ACORDADO||act.PRECIO||0);
-        const d = parseFloat(ins.DESCUENTO||0);
-        sub += p*(1-d/100);
+      for (const {ins,act} of otherIns) {
+        sub += parseFloat(ins.PRECIO_ACORDADO||act.PRECIO||0) * (1 - parseFloat(ins.DESCUENTO||0)/100);
         cpts.push(act.NOMBRE);
       }
     }
-    return { sub, cpts };
+
+    return { sub, cpts, esPack };
   });
-  // Ordenar de mayor a menor: el 2º y siguientes reciben 10% dto. hermanos
-  perAlu.sort((a,b)=>b.sub-a.sub);
+
+  // Descuento hermanos (10% desde 2º) solo sobre alumnos sin pack
+  const packAlus = perAlu.filter(x => x.esPack);
+  const indiAlus = perAlu.filter(x => !x.esPack).sort((a,b) => b.sub - a.sub);
+
   let total = 0; const allCpts = [];
-  perAlu.forEach(({ sub, cpts }, idx) => {
+  packAlus.forEach(({ sub, cpts }) => { total += sub; allCpts.push(...cpts); });
+  indiAlus.forEach(({ sub, cpts }, idx) => {
     total += idx === 0 ? sub : sub * 0.90;
     allCpts.push(...cpts);
   });
