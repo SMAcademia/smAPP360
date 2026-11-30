@@ -3868,7 +3868,7 @@ async function enviarEmailCampus(inscripcionId, btn) {
 // ══════════════════════════════════════════════════════════════════════════
 //  MÓDULO: COMUNICACIÓN
 // ══════════════════════════════════════════════════════════════════════════
-let _comFiltros = { linea: 'EXTRAESCOLARES', actIds: new Set(), mes: '' };
+let _comFiltros = { linea: 'EXTRAESCOLARES', centro: '', actIds: new Set(), mes: '' };
 let _comTipo      = 'COBRO';
 let _comNota      = '';
 let _comMsgCustom = null;
@@ -3876,6 +3876,21 @@ let _comLastEjMsg = '';
 let _comSelIds    = new Set();
 let _comMsgManual = '';
 let _comBuscador  = '';
+let _comSecciones = { filtros: true, prevMsg: true, tabla: true, ampa: true, bonos: true };
+
+function _comToggleSec(key) { _comSecciones[key] = !_comSecciones[key]; _renderCom(); }
+function _comSecHtml(key, icono, titulo, cuerpo, badge) {
+  const abierta = _comSecciones[key] !== false;
+  const badgeHtml = badge ? `<span style="margin-left:8px;font-size:11px;background:var(--border2);color:var(--text2);padding:1px 8px;border-radius:10px">${badge}</span>` : '';
+  return `<div class="card" style="padding:0;overflow:hidden">
+    <div onclick="_comToggleSec('${key}')" style="display:flex;align-items:center;gap:8px;padding:12px 16px;cursor:pointer;user-select:none;border-bottom:${abierta?'1px solid var(--border)':'none'}">
+      <span style="font-size:15px">${icono}</span>
+      <div class="card-title" style="margin:0;flex:1">${titulo}${badgeHtml}</div>
+      <span style="font-size:16px;color:var(--text3);line-height:1;transform:rotate(${abierta?'0':'180deg'});transition:transform .18s;display:inline-block">▾</span>
+    </div>
+    ${abierta ? `<div style="padding:14px 20px">${cuerpo}</div>` : ''}
+  </div>`;
+}
 
 const _COM_BIZUM     = '625 46 82 96';
 const _COM_IBAN      = 'ES69 0182 5036 7102 0163 5388';
@@ -4012,6 +4027,7 @@ function _renderCom() {
   const cfg = _COM_TIPOS[_comTipo] || _COM_TIPOS.COBRO;
   const actsLinea = DB.actividades.filter(a =>
     (!_comFiltros.linea || (_comFiltros.linea==='EXTRAESCOLARES'&&esExtraescolar(a.LINEA||'')) || (_comFiltros.linea==='FUTBOL'&&esFutbol(a.LINEA||'')))
+    && (!_comFiltros.centro || (a.CENTRO||'').trim() === _comFiltros.centro)
     && String(a.ACTIVA||'').toUpperCase().startsWith('S')
   );
 
@@ -4067,71 +4083,94 @@ function _renderCom() {
     ? fmtEur(familias.reduce((s,f)=>s+f.importe,0))+' total'
     : familias.length+' familias';
 
-  render('<div style="display:grid;gap:16px">'
-    + _campusNavidadCard_()
-    +'<div class="card" style="padding:16px 20px">'
-    // — Tipo de comunicación
-    +'<div style="margin-bottom:14px;padding-bottom:12px;border-bottom:1px solid var(--border)">'
+  // — Selector de centros (solo para extraescolares o todas)
+  const mostrarCentro = _comFiltros.linea !== 'FUTBOL';
+  const _centrosComBase = ['CEIP ATLÁNTIDA','CEIP ESCALERITAS'];
+  [...new Set((DB.actividades||[]).filter(a=>esExtraescolar(a.LINEA||'')).map(a=>(a.CENTRO||'').trim()).filter(Boolean))].forEach(c=>{ if(!_centrosComBase.includes(c)) _centrosComBase.push(c); });
+  _centrosComBase.sort();
+  const centroSelectHtml = mostrarCentro
+    ? '<div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:6px">Centro</label>'
+      +'<select style="width:100%" onchange="_comSetCentro(this.value)">'
+      +'<option value=""'+(!_comFiltros.centro?' selected':'')+'>Todos los centros</option>'
+      +_centrosComBase.map(c=>'<option value="'+esc(c)+'"'+(_comFiltros.centro===c?' selected':'')+'>'+esc(c)+'</option>').join('')
+      +'</select></div>'
+    : '';
+
+  // — Contenido de la sección Filtros
+  const filtrosCuerpo =
+    '<div style="margin-bottom:14px;padding-bottom:12px;border-bottom:1px solid var(--border)">'
     +'<label style="font-size:12px;font-weight:600;display:block;margin-bottom:6px">Tipo de comunicación</label>'
     +'<select style="min-width:240px" onchange="_comSetTipo(this.value)">'+tipoOps+'</select>'
     +(!cfg.needsFinanciero
       ? '<div style="margin-top:10px"><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">Nota adicional <span style="font-weight:400;color:var(--text3)">(se añade al mensaje)</span></label>'
-        +'<textarea rows="2" style="width:100%;font-size:12px;resize:vertical" placeholder="Ej: La actividad del miércoles 10 queda suspendida por obras..." oninput="_comNota=this.value;_renderCom()" >'+esc(_comNota)+'</textarea></div>'
+        +'<textarea rows="2" style="width:100%;font-size:12px;resize:vertical" placeholder="Ej: La actividad del miércoles 10 queda suspendida por obras..." oninput="_comNota=this.value;_renderCom()">'+esc(_comNota)+'</textarea></div>'
       : '')
     +'</div>'
-    // — Filtros de línea y actividades
-    +'<div style="display:grid;grid-template-columns:180px 1fr;gap:16px;align-items:start">'
+    +'<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px 16px;align-items:start;margin-bottom:12px">'
     +'<div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:6px">Línea</label>'
     +'<select style="width:100%" onchange="_comSetLinea(this.value)">'
     +'<option value="EXTRAESCOLARES"'+(_comFiltros.linea==='EXTRAESCOLARES'?' selected':'')+'>🎒 Extraescolares</option>'
     +'<option value="FUTBOL"'+(_comFiltros.linea==='FUTBOL'?' selected':'')+'>⚽ SM Fútbol</option>'
     +'<option value=""'+(!_comFiltros.linea?' selected':'')+'>Todas</option>'
     +'</select></div>'
-    +'<div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:6px">Actividades <span style="font-weight:400;color:var(--text3)">(ninguna = todas)</span></label>'
-    +'<div style="display:flex;flex-wrap:wrap;gap:6px">'+(chipsHtml||'<span style="font-size:12px;color:var(--text3)">Sin actividades</span>')+'</div></div>'
+    +centroSelectHtml
     +'</div>'
-    // — Mes (solo para cobro)
+    +'<div style="margin-bottom:8px"><label style="font-size:12px;font-weight:600;display:block;margin-bottom:6px">Actividades <span style="font-weight:400;color:var(--text3)">(ninguna = todas)</span></label>'
+    +'<div style="display:flex;flex-wrap:wrap;gap:6px">'+(chipsHtml||'<span style="font-size:12px;color:var(--text3)">Sin actividades</span>')+'</div></div>'
     +(cfg.needsMes
-      ?'<div style="display:flex;gap:16px;align-items:center;margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">'
+      ?'<div style="display:flex;gap:16px;align-items:center;margin-top:12px;padding-top:12px;border-top:1px solid var(--border)">'
         +'<div><label style="font-size:12px;font-weight:600">Mes / período</label><br>'
         +'<select style="min-width:200px" onchange="_comSetMes(this.value)">'+opsMes+'</select></div>'
         +'<div style="margin-left:auto;text-align:right">'
         +'<div style="font-size:28px;font-weight:700;color:var(--green)">'+familias.length+'</div>'
         +'<div style="font-size:12px;color:var(--text3)">familias · '+fmtEur(familias.reduce((s,f)=>s+f.importe,0))+' total</div>'
         +'</div></div>'
-      :'<div style="margin-top:10px;text-align:right;font-size:13px;color:var(--text3)">'+familias.length+' familias</div>')
+      :'<div style="text-align:right;font-size:13px;color:var(--text3)">'+familias.length+' familias</div>');
+
+  // — Contenido vista previa
+  const prevMsgCuerpo =
+    '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">'
+    +'<div>'
+    +(_comMsgCustom?'<span style="font-size:11px;background:var(--blue);color:#fff;padding:1px 8px;border-radius:10px;vertical-align:middle">✎ personalizado</span> ':'')
+    +'<span style="font-size:12px;color:var(--text3)">'+(familias[0]?familias[0].nombre:'ejemplo')+'</span>'
     +'</div>'
-    // — Vista previa mensaje
-    +'<div class="card" style="padding:14px 20px">'
-    +'<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">'
-    +'<div class="card-title" style="margin:0">Vista previa'
-    +(_comMsgCustom?' <span style="font-size:11px;background:var(--blue);color:#fff;padding:1px 8px;border-radius:10px;vertical-align:middle">✎ personalizado</span>':'')
-    +'<span style="font-size:11px;font-weight:400;color:var(--text3)"> — '+(familias[0]?familias[0].nombre:'ejemplo')+'</span></div>'
     +'<div style="display:flex;gap:6px">'
     +(_comMsgCustom?'<button class="btn btn-sm btn-secondary" onclick="_comRestaurarMsg()">↺ Original</button>':'')
     +'<button class="btn btn-sm btn-secondary" onclick="_comAbrirEditorMsg()">✏️ Editar</button>'
     +'</div></div>'
-    +'<pre style="font-size:12px;line-height:1.65;white-space:pre-wrap;background:var(--bg2);padding:12px;border-radius:8px;border:1px solid var(--border);margin:0">'+esc(ejMsg)+'</pre>'
-    +'</div>'
-    // — Tabla
-    +'<div class="card" style="padding:14px 20px">'
-    +'<div class="table-wrap"><table style="font-size:13px">'
+    +'<pre style="font-size:12px;line-height:1.65;white-space:pre-wrap;background:var(--bg2);padding:12px;border-radius:8px;border:1px solid var(--border);margin:0">'+esc(ejMsg)+'</pre>';
+
+  // — Contenido tabla
+  const tablaCuerpo =
+    '<div class="table-wrap"><table style="font-size:13px">'
     +'<thead><tr><th>Familia</th><th>Alumno/s</th>'
     +(cfg.needsFinanciero?'<th>Importe</th><th>Concepto transferencia</th>':'')
     +'<th>Enviar</th></tr></thead>'
     +'<tbody>'+rows+'</tbody>'
-    +'</table></div></div>'
-    // — Contactos AMPA
-    +_renderContactosAmpa()
-    // — Bonos activos
-    +_renderBonosPanel()
+    +'</table></div>';
+
+  // — Contenido AMPA (sin el wrapper card, lo gestiona _comSecHtml)
+  const ampaInner = _renderContactosAmpaInner();
+  const bonosInner = _renderBonoPanelInner();
+
+  render('<div style="display:grid;gap:16px">'
+    + _campusNavidadCard_()
+    + _comSecHtml('filtros', '⚙️', 'Filtros y configuración', filtrosCuerpo)
+    + _comSecHtml('prevMsg', '💬', 'Vista previa del mensaje', prevMsgCuerpo)
+    + _comSecHtml('tabla',   '📋', 'Destinatarios', tablaCuerpo, totalStr)
+    + (ampaInner  ? _comSecHtml('ampa',   '🏫', 'Contacto AMPA',    ampaInner)  : '')
+    + (bonosInner ? _comSecHtml('bonos',  '🎟️', 'Bonos activos',    bonosInner) : '')
     +'</div>');
 }
 
-function _renderContactosAmpa() {
-  const contactos = (DB.personal||[]).filter(p => String(p.ROL||'').toUpperCase() === 'AMPA');
+function _renderContactosAmpaInner() {
+  let contactos = (DB.personal||[]).filter(p => String(p.ROL||'').toUpperCase() === 'AMPA');
+  // Filtrar por centro si hay selección
+  if (_comFiltros.centro) {
+    contactos = contactos.filter(p => !p.CENTRO || (p.CENTRO||'').trim() === _comFiltros.centro);
+  }
   if (!contactos.length) return '';
-  let _notaAmpa = window._comNotaAmpa || '';
+  const _notaAmpa = window._comNotaAmpa || '';
   const filas = contactos.map(p => {
     const nombre = `${p.NOMBRE||''} ${p.APELLIDOS||''}`.trim();
     const tel = String(p.TELEFONO||p.TELEFONO1||'').replace(/\D/g,'');
@@ -4148,24 +4187,31 @@ function _renderContactosAmpa() {
       +((!wa&&!mailHref)?'<span style="font-size:11px;color:var(--text3)">Sin contacto</span>':'')
       +'</td></tr>';
   }).join('');
-  return '<div class="card" style="padding:14px 20px">'
-    +'<div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">'
-    +'<span style="font-size:15px">🏫</span>'
-    +'<div class="card-title" style="margin:0">Contacto AMPA</div>'
-    +'</div>'
-    +'<div style="margin-bottom:10px">'
+  return '<div style="margin-bottom:10px">'
     +'<label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">Mensaje <span style="font-weight:400;color:var(--text3)">(opcional)</span></label>'
     +'<textarea rows="2" style="width:100%;font-size:12px;resize:vertical" placeholder="Escribe aquí el mensaje para el AMPA..." oninput="window._comNotaAmpa=this.value;_renderCom()">'+esc(_notaAmpa)+'</textarea>'
     +'</div>'
     +'<div class="table-wrap"><table style="font-size:13px">'
     +'<thead><tr><th>Contacto</th><th>Teléfono</th><th>Enviar</th></tr></thead>'
     +'<tbody>'+filas+'</tbody>'
-    +'</table></div>'
+    +'</table></div>';
+}
+
+function _renderContactosAmpa() {
+  const inner = _renderContactosAmpaInner();
+  if (!inner) return '';
+  return '<div class="card" style="padding:14px 20px">'
+    +'<div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">'
+    +'<span style="font-size:15px">🏫</span>'
+    +'<div class="card-title" style="margin:0">Contacto AMPA</div>'
+    +'</div>'
+    + inner
     +'</div>';
 }
 
-function _comSetLinea(v) { _comFiltros.linea = v; _comFiltros.actIds = new Set(); _renderCom(); }
-function _comSetMes(v)   { _comFiltros.mes   = v; _renderCom(); }
+function _comSetLinea(v)  { _comFiltros.linea = v; _comFiltros.centro = ''; _comFiltros.actIds = new Set(); _renderCom(); }
+function _comSetCentro(v) { _comFiltros.centro = v; _comFiltros.actIds = new Set(); _renderCom(); }
+function _comSetMes(v)    { _comFiltros.mes   = v; _renderCom(); }
 function _comSetTipo(v)  {
   if (v !== 'SELECCION_MANUAL') _comSelIds.clear();
   if (v === 'SELECCION_MANUAL') _comBuscador = '';
@@ -4353,8 +4399,9 @@ function _comTodasFamilias() {
     const lineaOk = !_comFiltros.linea
       || (_comFiltros.linea==='EXTRAESCOLARES' && esExtraescolar(a.LINEA||''))
       || (_comFiltros.linea==='FUTBOL' && esFutbol(a.LINEA||''));
+    const centroOk = !_comFiltros.centro || (a.CENTRO||'').trim() === _comFiltros.centro;
     const actOk = !_comFiltros.actIds.size || _comFiltros.actIds.has(String(a.ID));
-    return lineaOk && actOk && String(a.ACTIVA||'').toUpperCase().startsWith('S');
+    return lineaOk && centroOk && actOk && String(a.ACTIVA||'').toUpperCase().startsWith('S');
   });
   const actIdsSet = new Set(actsOk.map(a=>String(a.ID)));
   const inscsRel = DB.inscripciones.filter(i =>
@@ -4388,8 +4435,9 @@ function _comFamilias() {
     const lineaOk = !_comFiltros.linea
       || (_comFiltros.linea==='EXTRAESCOLARES' && esExtraescolar(a.LINEA||''))
       || (_comFiltros.linea==='FUTBOL' && esFutbol(a.LINEA||''));
+    const centroOk = !_comFiltros.centro || (a.CENTRO||'').trim() === _comFiltros.centro;
     const actOk = !_comFiltros.actIds.size || _comFiltros.actIds.has(String(a.ID));
-    return lineaOk && actOk && String(a.ACTIVA||'').toUpperCase().startsWith('S');
+    return lineaOk && centroOk && actOk && String(a.ACTIVA||'').toUpperCase().startsWith('S');
   });
   const actIdsSet = new Set(actsOk.map(a=>String(a.ID)));
 
@@ -4854,7 +4902,7 @@ function _comAplicarMsgEditor() {
 }
 function _comRestaurarMsg() { _comMsgCustom = null; _renderCom(); }
 
-function _renderBonosPanel() {
+function _renderBonoPanelInner() {
   const bonoInscs = DB.inscripciones.filter(i => {
     if (String(i.ESTADO||'').toUpperCase() !== 'ACTIVA') return false;
     const act = DB.actividades.find(a=>String(a.ID)===String(i.ID_ACTIVIDAD));
@@ -4898,12 +4946,19 @@ function _renderBonosPanel() {
         : '<td></td>')
       +'</tr>';
   }).join('');
-  return '<div class="card" style="padding:14px 20px;margin-top:0">'
-    +'<div class="card-title" style="margin-bottom:8px">🎫 Bonos de usos activos</div>'
-    +'<div class="table-wrap"><table style="font-size:13px">'
+  return '<div class="table-wrap"><table style="font-size:13px">'
     +'<thead><tr><th>Alumno/a</th><th>Bono</th><th style="text-align:center">Restantes</th><th style="text-align:center">Estado</th><th>Últimas 10 asistencias</th><th></th></tr></thead>'
     +'<tbody>'+rows+'</tbody>'
-    +'</table></div></div>';
+    +'</table></div>';
+}
+
+function _renderBonosPanel() {
+  const inner = _renderBonoPanelInner();
+  if (!inner) return '';
+  return '<div class="card" style="padding:14px 20px;margin-top:0">'
+    +'<div class="card-title" style="margin-bottom:8px">🎫 Bonos de usos activos</div>'
+    + inner
+    +'</div>';
 }
 
 function _bonoAvisarWA(inscId) {
