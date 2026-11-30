@@ -3978,6 +3978,25 @@ function _comTieneMadrugadora(aluId) {
     _COM_TEMPRANA_RE.test(DB.actividades.find(a => String(a.ID) === String(i.ID_ACTIVIDAD))?.NOMBRE||'')
   );
 }
+function _atlInscInfo(aluId) {
+  // Inscripciones activas extraescolares del alumno en CEIP ATLÁNTIDA (incluye servicios para detectar pack)
+  const ins = DB.inscripciones
+    .filter(i => String(i.ID_ALUMNO) === String(aluId)
+               && String(i.ESTADO||'').toUpperCase() === 'ACTIVA'
+               && esExtraescolar(i.LINEA||''))
+    .map(i => { const act = DB.actividades.find(a => String(a.ID) === String(i.ID_ACTIVIDAD)); return act && (act.CENTRO||'').trim() === 'CEIP ATLÁNTIDA' ? {ins:i,act} : null; })
+    .filter(Boolean)
+    .filter(x => !esBonoUsos(x.act.NOMBRE||''));
+  if (!ins.length) return null;
+  const pack = _atlPack(ins);
+  if (pack) return { esPack: true, nombre: pack.nombre, precio: pack.precio };
+  // Sin pack: precios individuales (servicios como Recogida Temprana los gestiona _comTieneMadrugadora)
+  const lines = ins.filter(x => !_COM_SVC_RE.test(x.act.NOMBRE||'')).map(({ins:i,act}) => ({
+    nombre: act.NOMBRE,
+    precio: +(parseFloat(i.PRECIO_ACORDADO||act.PRECIO||0) * (1 - parseFloat(i.DESCUENTO||0)/100)).toFixed(2)
+  }));
+  return { esPack: false, lines };
+}
 
 function _horariosSolapan(h1, h2) {
   if (!h1 || !h2) return true;
@@ -4646,25 +4665,52 @@ function _comMsgWA(f) {
       let totalAmpa = 0, totalMad = 0;
       let hayConflictos = false, alguienAmpa = false, alguienMad = false;
       alus.forEach((alu, aluIdx) => {
-        const nomAlu      = `${alu.NOMBRE||''} ${alu.APELLIDOS||''}`.trim();
-        const curso       = alu.CURSO || '—';
-        const actsAll     = _comInscExtrasAlu(alu.ID_ALUMNO);
-        const actsAmpa    = _comInscAmpaAlu(alu.ID_ALUMNO);
-        const tieneMad    = _comTieneMadrugadora(alu.ID_ALUMNO);
-        const cuotaAmpa   = _ampaCuota(actsAmpa);
-        const madBase     = tieneMad ? 27 : 0;
-        const esHermano   = aluIdx > 0 && madBase > 0;
-        const cuotaMad    = esHermano ? +(madBase * 0.9).toFixed(2) : madBase;
-        const confls      = _detectarConflictos(alu.ID_ALUMNO);
-        totalAmpa += cuotaAmpa; totalMad += cuotaMad;
-        if (cuotaAmpa) alguienAmpa = true;
-        if (tieneMad)  alguienMad  = true;
+        const nomAlu  = `${alu.NOMBRE||''} ${alu.APELLIDOS||''}`.trim();
+        const curso   = alu.CURSO || '—';
+        const actsAll = _comInscExtrasAlu(alu.ID_ALUMNO);
+        const atlInfo = _atlInscInfo(alu.ID_ALUMNO);
+        const confls  = _detectarConflictos(alu.ID_ALUMNO);
         bloques += `👦 *${esc(nomAlu)}* — ${esc(curso)}\n`;
         bloques += actsAll.map(a => `   • ${esc(a.nombre)}${a.dias?' ('+esc(a.dias)+')':''}`).join('\n') + (actsAll.length ? '\n' : '   _Sin actividades registradas_\n');
-        if (cuotaAmpa) bloques += `   💰 Actividades AMPA: *${cuotaAmpa}€/mes*\n`;
-        if (madBase) bloques += esHermano
-          ? `   💰 Recogida Temprana: *${cuotaMad}€/mes* _(dto. 10% hermano/a, antes ${madBase}€)_\n`
-          : `   💰 Recogida Temprana: *${cuotaMad}€/mes*\n`;
+        if (atlInfo && atlInfo.esPack) {
+          // CEIP ATLÁNTIDA con pack: una sola línea
+          bloques += `   💰 ${esc(atlInfo.nombre)}: *${atlInfo.precio}€/mes*\n`;
+          totalAmpa += atlInfo.precio; alguienAmpa = true;
+        } else if (atlInfo) {
+          // CEIP ATLÁNTIDA sin pack: precio real por actividad
+          atlInfo.lines.forEach(line => {
+            const esHerm = aluIdx > 0;
+            const precio = esHerm ? +(line.precio * 0.9).toFixed(2) : line.precio;
+            const nota   = (esHerm && precio !== line.precio) ? ` _(dto. 10% hermano/a, antes ${line.precio}€)_` : '';
+            bloques += `   💰 ${esc(line.nombre)}: *${precio}€/mes*${nota}\n`;
+            totalAmpa += precio; alguienAmpa = true;
+          });
+          // Recogida Temprana: SM Academia (igual que siempre)
+          const tieneMad = _comTieneMadrugadora(alu.ID_ALUMNO);
+          const madBase  = tieneMad ? 27 : 0;
+          const esHerm   = aluIdx > 0 && madBase > 0;
+          const cuotaMad = esHerm ? +(madBase * 0.9).toFixed(2) : madBase;
+          totalMad += cuotaMad;
+          if (tieneMad) alguienMad = true;
+          if (madBase) bloques += esHerm
+            ? `   💰 Recogida Temprana: *${cuotaMad}€/mes* _(dto. 10% hermano/a, antes ${madBase}€)_\n`
+            : `   💰 Recogida Temprana: *${cuotaMad}€/mes*\n`;
+        } else {
+          // CEIP ESCALERITAS u otro: cuota AMPA por días (comportamiento original)
+          const actsAmpa  = _comInscAmpaAlu(alu.ID_ALUMNO);
+          const tieneMad  = _comTieneMadrugadora(alu.ID_ALUMNO);
+          const cuotaAmpa = _ampaCuota(actsAmpa);
+          const madBase   = tieneMad ? 27 : 0;
+          const esHermano = aluIdx > 0 && madBase > 0;
+          const cuotaMad  = esHermano ? +(madBase * 0.9).toFixed(2) : madBase;
+          totalAmpa += cuotaAmpa; totalMad += cuotaMad;
+          if (cuotaAmpa) alguienAmpa = true;
+          if (tieneMad)  alguienMad  = true;
+          if (cuotaAmpa) bloques += `   💰 Actividades AMPA: *${cuotaAmpa}€/mes*\n`;
+          if (madBase) bloques += esHermano
+            ? `   💰 Recogida Temprana: *${cuotaMad}€/mes* _(dto. 10% hermano/a, antes ${madBase}€)_\n`
+            : `   💰 Recogida Temprana: *${cuotaMad}€/mes*\n`;
+        }
         if (confls.length) {
           hayConflictos = true;
           bloques += confls.map(c => `   ⚠️ _${esc(c.a)} y ${esc(c.b)} coinciden el ${esc(c.dias)}${c.hora?' ('+esc(c.hora)+')':''}_`).join('\n') + '\n';
@@ -4792,25 +4838,48 @@ function _comMsgEmail(f) {
       let totalAmpa = 0, totalMad = 0;
       let hayConflictos = false, alguienAmpa = false, alguienMad = false;
       alus.forEach((alu, aluIdx) => {
-        const nomAlu      = `${alu.NOMBRE||''} ${alu.APELLIDOS||''}`.trim();
-        const curso       = alu.CURSO || '—';
-        const actsAll     = _comInscExtrasAlu(alu.ID_ALUMNO);
-        const actsAmpa    = _comInscAmpaAlu(alu.ID_ALUMNO);
-        const tieneMad    = _comTieneMadrugadora(alu.ID_ALUMNO);
-        const cuotaAmpa   = _ampaCuota(actsAmpa);
-        const madBase     = tieneMad ? 27 : 0;
-        const esHermano   = aluIdx > 0 && madBase > 0;
-        const cuotaMad    = esHermano ? +(madBase * 0.9).toFixed(2) : madBase;
-        const confls      = _detectarConflictos(alu.ID_ALUMNO);
-        totalAmpa += cuotaAmpa; totalMad += cuotaMad;
-        if (cuotaAmpa) alguienAmpa = true;
-        if (tieneMad)  alguienMad  = true;
+        const nomAlu  = `${alu.NOMBRE||''} ${alu.APELLIDOS||''}`.trim();
+        const curso   = alu.CURSO || '—';
+        const actsAll = _comInscExtrasAlu(alu.ID_ALUMNO);
+        const atlInfo = _atlInscInfo(alu.ID_ALUMNO);
+        const confls  = _detectarConflictos(alu.ID_ALUMNO);
         bloques += `${nomAlu} — ${curso}\n`;
         bloques += actsAll.map(a => `  • ${a.nombre}${a.dias?' ('+a.dias+')':''}`).join('\n') + (actsAll.length ? '\n' : '  Sin actividades registradas\n');
-        if (cuotaAmpa) bloques += `  Actividades AMPA: ${cuotaAmpa}€/mes\n`;
-        if (madBase) bloques += esHermano
-          ? `  Recogida Temprana: ${cuotaMad}€/mes (dto. 10% hermano/a, antes ${madBase}€)\n`
-          : `  Recogida Temprana: ${cuotaMad}€/mes\n`;
+        if (atlInfo && atlInfo.esPack) {
+          bloques += `  ${atlInfo.nombre}: ${atlInfo.precio}€/mes\n`;
+          totalAmpa += atlInfo.precio; alguienAmpa = true;
+        } else if (atlInfo) {
+          atlInfo.lines.forEach(line => {
+            const esHerm = aluIdx > 0;
+            const precio = esHerm ? +(line.precio * 0.9).toFixed(2) : line.precio;
+            const nota   = (esHerm && precio !== line.precio) ? ` (dto. 10% hermano/a, antes ${line.precio}€)` : '';
+            bloques += `  ${line.nombre}: ${precio}€/mes${nota}\n`;
+            totalAmpa += precio; alguienAmpa = true;
+          });
+          const tieneMad = _comTieneMadrugadora(alu.ID_ALUMNO);
+          const madBase  = tieneMad ? 27 : 0;
+          const esHerm   = aluIdx > 0 && madBase > 0;
+          const cuotaMad = esHerm ? +(madBase * 0.9).toFixed(2) : madBase;
+          totalMad += cuotaMad;
+          if (tieneMad) alguienMad = true;
+          if (madBase) bloques += esHerm
+            ? `  Recogida Temprana: ${cuotaMad}€/mes (dto. 10% hermano/a, antes ${madBase}€)\n`
+            : `  Recogida Temprana: ${cuotaMad}€/mes\n`;
+        } else {
+          const actsAmpa  = _comInscAmpaAlu(alu.ID_ALUMNO);
+          const tieneMad  = _comTieneMadrugadora(alu.ID_ALUMNO);
+          const cuotaAmpa = _ampaCuota(actsAmpa);
+          const madBase   = tieneMad ? 27 : 0;
+          const esHermano = aluIdx > 0 && madBase > 0;
+          const cuotaMad  = esHermano ? +(madBase * 0.9).toFixed(2) : madBase;
+          totalAmpa += cuotaAmpa; totalMad += cuotaMad;
+          if (cuotaAmpa) alguienAmpa = true;
+          if (tieneMad)  alguienMad  = true;
+          if (cuotaAmpa) bloques += `  Actividades AMPA: ${cuotaAmpa}€/mes\n`;
+          if (madBase) bloques += esHermano
+            ? `  Recogida Temprana: ${cuotaMad}€/mes (dto. 10% hermano/a, antes ${madBase}€)\n`
+            : `  Recogida Temprana: ${cuotaMad}€/mes\n`;
+        }
         if (confls.length) {
           hayConflictos = true;
           bloques += confls.map(c => `  ⚠️ AVISO: ${c.a} y ${c.b} coinciden el ${c.dias}${c.hora?' ('+c.hora+')':''}`).join('\n') + '\n';
