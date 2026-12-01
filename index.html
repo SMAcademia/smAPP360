@@ -2379,11 +2379,17 @@ function modalActividad(a) {
           <option value="2" ${Number(a.NUM_GRUPOS)===2?'selected':''}>Grupo 2</option>
           <option value="3" ${Number(a.NUM_GRUPOS)===3?'selected':''}>Grupo 3</option>
         </select></div>
-      <div class="field"><label>Monitor asignado</label>
-        <select id="ac-monitor">
-          <option value="">— Sin asignar —</option>
-          ${(DB.personal||[]).filter(p=>['MONITOR','ENTRENADOR','ADMIN'].includes(String(p.ROL||'').toUpperCase())).map(p=>`<option value="${p.ID_MONITOR}" ${String(a.ID_MONITOR||'')===String(p.ID_MONITOR)?'selected':''}>${esc((p.NOMBRE+' '+(p.APELLIDOS||'')).trim())}</option>`).join('')}
-        </select></div>
+      <div class="field span2"><label>Monitores asignados</label>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px">
+          ${(()=>{
+            const actMonIds = String(a.ID_MONITOR||'').split(',').map(s=>s.trim()).filter(Boolean);
+            return (DB.personal||[])
+              .filter(p=>['MONITOR','ENTRENADOR','ADMIN'].includes(String(p.ROL||'').toUpperCase()) && String(p.ACTIVO||'').toUpperCase().startsWith('S'))
+              .map(p=>`<label style="display:inline-flex;align-items:center;gap:5px;font-size:13px;cursor:pointer;padding:5px 10px;border:1.5px solid var(--border2);border-radius:6px">
+                <input type="checkbox" name="ac-monitor" value="${esc(String(p.ID_MONITOR))}" ${actMonIds.includes(String(p.ID_MONITOR))?'checked':''}> ${esc((p.NOMBRE+' '+(p.APELLIDOS||'')).trim())}
+              </label>`).join('');
+          })()}
+        </div></div>
       <div class="field span2"><label>Descripción</label>
         <textarea id="ac-desc">${esc(a.DESCRIPCION||'')}</textarea></div>
     </div>`,
@@ -2407,7 +2413,7 @@ function guardarActividad(id) {
     SUBVENCIONADA:document.getElementById('ac-subv').value,
     ACTIVA:       document.getElementById('ac-activa').value,
     DESCRIPCION:  document.getElementById('ac-desc').value.trim(),
-    ID_MONITOR:   document.getElementById('ac-monitor').value,
+    ID_MONITOR:   [...document.querySelectorAll('input[name=ac-monitor]:checked')].map(cb=>cb.value).join(','),
   };
 
   const seDesactiva = id && !String(row.ACTIVA||'').toUpperCase().startsWith('S');
@@ -12853,6 +12859,13 @@ function extraResumen() {
 }
 
 // ══════════════════════════════════════════════════════════════════════════
+function _actMonitorIds(act) {
+  return String(act?.ID_MONITOR||'').split(',').map(s=>s.trim()).filter(Boolean);
+}
+function _esMonitorDeAct(act, userId) {
+  return _actMonitorIds(act).includes(String(userId||''));
+}
+
 let _asistExtraCentro = '';
 //  MÓDULO: ASISTENCIAS EXTRAESCOLARES
 // ══════════════════════════════════════════════════════════════════════════
@@ -12870,7 +12883,7 @@ function asistenciasExtra() {
   const esMonitor = currentUser?.rol === 'MONITOR';
   const actividades = DB.actividades.filter(a =>
     esExtraescolar(a.LINEA) && String(a.ACTIVA||'').toUpperCase().startsWith('S') &&
-    (!esMonitor || String(a.ID_MONITOR||'') === String(currentUser?.id||''))
+    (!esMonitor || _esMonitorDeAct(a, currentUser?.id))
   );
 
   // Historial de asistencias registradas hoy (para mostrar las ya completadas)
@@ -12953,12 +12966,15 @@ function asistenciasExtra() {
               <thead><tr><th>Actividad</th><th>Centro</th><th>Monitor</th></tr></thead>
               <tbody>
                 ${actividades.map(a => {
-                  const mon = DB.personal.find(p => String(p.ID_MONITOR||'') === String(a.ID_MONITOR||''));
-                  const monNom = mon ? esc((mon.NOMBRE||'')+(mon.APELLIDOS?' '+mon.APELLIDOS.split(' ')[0]:'')) : null;
+                  const mIds = _actMonitorIds(a);
+                  const mons = mIds.map(id => DB.personal.find(p => String(p.ID_MONITOR||'') === id)).filter(Boolean);
+                  const monHtml = mons.length
+                    ? mons.map(m => esc((m.NOMBRE||'')+(m.APELLIDOS?' '+m.APELLIDOS.split(' ')[0]:''))).join('<br>')
+                    : '<em style="color:var(--red)">sin asignar</em>';
                   return `<tr>
                     <td>${esc(a.NOMBRE)}</td>
                     <td style="color:var(--text3);white-space:nowrap">${esc(a.CENTRO||'—')}</td>
-                    <td${!monNom?' style="color:var(--red)"':''}>${monNom||'<em>sin asignar</em>'}</td>
+                    <td${!mons.length?' style="color:var(--red)"':''}>${monHtml}</td>
                   </tr>`;
                 }).join('')}
               </tbody>
@@ -13001,7 +13017,7 @@ window._asistSetCentro = function(v) {
   const isMonitor = currentUser?.rol === 'MONITOR';
   const todas = DB.actividades.filter(a =>
     esExtraescolar(a.LINEA) && String(a.ACTIVA||'').toUpperCase().startsWith('S') &&
-    (!isMonitor || String(a.ID_MONITOR||'') === String(currentUser?.id||''))
+    (!isMonitor || _esMonitorDeAct(a, currentUser?.id))
   );
   const filtradas = todas.filter(a => !v || (a.CENTRO||'').trim() === v);
   const actSel = document.getElementById('as-act');
@@ -13055,10 +13071,12 @@ function cargarListaExtra() {
   if (monInfoEl) {
     if (actId) {
       const actObjM = DB.actividades.find(a => String(a.ID) === actId);
-      const monM = actObjM?.ID_MONITOR ? DB.personal.find(p => String(p.ID_MONITOR||'') === String(actObjM.ID_MONITOR)) : null;
-      if (monM) {
-        monInfoEl.innerHTML = `👤 Monitor: <strong>${esc((monM.NOMBRE||'')+(monM.APELLIDOS?' '+monM.APELLIDOS.split(' ')[0]:''))}</strong>`;
-      } else if (actObjM?.ID_MONITOR) {
+      const mIds = _actMonitorIds(actObjM);
+      const mons = mIds.map(id => DB.personal.find(p => String(p.ID_MONITOR||'') === id)).filter(Boolean);
+      if (mons.length) {
+        const names = mons.map(m => esc((m.NOMBRE||'')+(m.APELLIDOS?' '+m.APELLIDOS.split(' ')[0]:''))).join(' · ');
+        monInfoEl.innerHTML = `👤 ${mons.length > 1 ? 'Monitores' : 'Monitor'}: <strong>${names}</strong>`;
+      } else if (mIds.length) {
         monInfoEl.innerHTML = `<span style="color:var(--amber)">⚠️ Monitor no encontrado en la base de datos</span>`;
       } else {
         monInfoEl.innerHTML = `<span style="color:var(--red)">⚠️ Sin monitor asignado</span>`;
