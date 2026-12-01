@@ -12853,6 +12853,7 @@ function extraResumen() {
 }
 
 // ══════════════════════════════════════════════════════════════════════════
+let _asistExtraCentro = '';
 //  MÓDULO: ASISTENCIAS EXTRAESCOLARES
 // ══════════════════════════════════════════════════════════════════════════
 function asistenciasExtra() {
@@ -12905,19 +12906,31 @@ function asistenciasExtra() {
       <button class="btn btn-primary" onclick="_repararInscEventos()">Reactivar todas</button>
     </div>` : '';
 
+  const centrosDisp = [...new Set(actividades.map(a => (a.CENTRO||'').trim()).filter(Boolean))].sort();
+  const actsFiltradas = actividades.filter(a => !_asistExtraCentro || (a.CENTRO||'').trim() === _asistExtraCentro);
+
   render(`
     <div style="display:grid;gap:16px">
     ${repairBanner}
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
       <div class="card">
         <div class="card-title">Pasar lista — ${fmtFecha(today)}</div>
-        <div class="field" style="margin-bottom:14px">
+        ${centrosDisp.length > 1 ? `
+        <div class="field" style="margin-bottom:10px">
+          <label>Centro</label>
+          <select id="as-centro" onchange="window._asistSetCentro(this.value)">
+            <option value="">Todos los centros</option>
+            ${centrosDisp.map(c=>`<option value="${esc(c)}"${_asistExtraCentro===c?' selected':''}>${esc(c)}</option>`).join('')}
+          </select>
+        </div>` : ''}
+        <div class="field" style="margin-bottom:4px">
           <label>Actividad / Grupo</label>
           <select id="as-act" onchange="cargarListaExtra()">
             <option value="">— Selecciona actividad —</option>
-            ${actividades.map(a=>`<option value="${a.ID}">${esc(a.NOMBRE)}${a.CENTRO?' — '+esc(a.CENTRO):''}</option>`).join('')}
+            ${actsFiltradas.map(a=>`<option value="${a.ID}">${esc(a.NOMBRE)}</option>`).join('')}
           </select>
         </div>
+        <div id="as-monitor-info" style="font-size:12px;color:var(--text3);margin-bottom:14px;min-height:16px"></div>
         <div class="field" style="margin-bottom:14px">
           <label>Fecha</label>
           <input id="as-fecha" type="date" value="${today}" onchange="cargarListaExtra()">
@@ -12931,36 +12944,79 @@ function asistenciasExtra() {
           <button class="btn btn-primary" style="width:100%" onclick="guardarAsistenciaExtra()">Guardar asistencia</button>
         </div>
       </div>
-      <div class="card">
-        <div class="card-title">Registros recientes</div>
-        ${yaHoy.length ? `
-          <div class="badge badge-green" style="margin-bottom:12px">✓ ${yaHoy.length} lista(s) pasadas hoy</div>
-        ` : '<p style="font-size:13px;color:var(--text3)">No hay asistencias registradas hoy.</p>'}
-        <div class="table-wrap" style="margin-top:8px">
-          <table>
-            <thead><tr><th>Fecha</th><th>Actividad</th><th>Monitor</th><th>Presentes</th></tr></thead>
-            <tbody>
-              ${(() => {
-                // Deduplicar por FECHA+ID_ACTIVIDAD (quedarse con el último de cada par)
-                const seen = new Map();
-                for (const a of DB.asistenciasExtra) seen.set(String(a.FECHA)+'|'+String(a.ID_ACTIVIDAD), a);
-                return [...seen.values()]
-                  .sort((a,b)=>String(b.FECHA||'').localeCompare(String(a.FECHA||'')))
-                  .slice(0,20)
-                  .map(a=>{
-                    const act=DB.actividades.find(x=>String(x.ID)===String(a.ID_ACTIVIDAD));
-                    const mon=DB.personal.find(p=>String(p.ID_MONITOR)===String(a.ID_MONITOR));
-                    const monNombre=mon?esc(mon.NOMBRE+(mon.APELLIDOS?' '+mon.APELLIDOS.split(' ')[0]:'')):'—';
-                    return `<tr><td>${fmtFecha(a.FECHA)}</td><td>${act?esc(act.NOMBRE):esc(a.ID_ACTIVIDAD||'—')}</td><td style="color:var(--text3)">${monNombre}</td><td><strong>${a.TOTAL_PRESENTES||0}</strong></td></tr>`;
-                  }).join('');
-              })()}
-            </tbody>
-          </table>
+      <div style="display:grid;gap:16px;align-content:start">
+        ${!esMonitor ? `
+        <div class="card">
+          <div class="card-title">Monitores asignados</div>
+          <div class="table-wrap">
+            <table style="font-size:12px">
+              <thead><tr><th>Actividad</th><th>Centro</th><th>Monitor</th></tr></thead>
+              <tbody>
+                ${actividades.map(a => {
+                  const mon = DB.personal.find(p => String(p.ID_MONITOR||'') === String(a.ID_MONITOR||''));
+                  const monNom = mon ? esc((mon.NOMBRE||'')+(mon.APELLIDOS?' '+mon.APELLIDOS.split(' ')[0]:'')) : null;
+                  return `<tr>
+                    <td>${esc(a.NOMBRE)}</td>
+                    <td style="color:var(--text3);white-space:nowrap">${esc(a.CENTRO||'—')}</td>
+                    <td${!monNom?' style="color:var(--red)"':''}>${monNom||'<em>sin asignar</em>'}</td>
+                  </tr>`;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>` : ''}
+        <div class="card">
+          <div class="card-title">Registros recientes</div>
+          ${yaHoy.length ? `
+            <div class="badge badge-green" style="margin-bottom:12px">✓ ${yaHoy.length} lista(s) pasadas hoy</div>
+          ` : '<p style="font-size:13px;color:var(--text3)">No hay asistencias registradas hoy.</p>'}
+          <div class="table-wrap" style="margin-top:8px">
+            <table>
+              <thead><tr><th>Fecha</th><th>Actividad</th><th>Monitor</th><th>Presentes</th></tr></thead>
+              <tbody>
+                ${(() => {
+                  const seen = new Map();
+                  for (const a of DB.asistenciasExtra) seen.set(String(a.FECHA)+'|'+String(a.ID_ACTIVIDAD), a);
+                  return [...seen.values()]
+                    .sort((a,b)=>String(b.FECHA||'').localeCompare(String(a.FECHA||'')))
+                    .slice(0,20)
+                    .map(a=>{
+                      const act=DB.actividades.find(x=>String(x.ID)===String(a.ID_ACTIVIDAD));
+                      const mon=DB.personal.find(p=>String(p.ID_MONITOR)===String(a.ID_MONITOR));
+                      const monNombre=mon?esc(mon.NOMBRE+(mon.APELLIDOS?' '+mon.APELLIDOS.split(' ')[0]:'')):'—';
+                      return `<tr><td>${fmtFecha(a.FECHA)}</td><td>${act?esc(act.NOMBRE):esc(a.ID_ACTIVIDAD||'—')}</td><td style="color:var(--text3)">${monNombre}</td><td><strong>${a.TOTAL_PRESENTES||0}</strong></td></tr>`;
+                    }).join('');
+                })()}
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
     </div>
     </div>`);
 }
+
+window._asistSetCentro = function(v) {
+  _asistExtraCentro = v;
+  const isMonitor = currentUser?.rol === 'MONITOR';
+  const todas = DB.actividades.filter(a =>
+    esExtraescolar(a.LINEA) && String(a.ACTIVA||'').toUpperCase().startsWith('S') &&
+    (!isMonitor || String(a.ID_MONITOR||'') === String(currentUser?.id||''))
+  );
+  const filtradas = todas.filter(a => !v || (a.CENTRO||'').trim() === v);
+  const actSel = document.getElementById('as-act');
+  if (actSel) {
+    actSel.innerHTML = '<option value="">— Selecciona actividad —</option>'
+      + filtradas.map(a => `<option value="${a.ID}">${esc(a.NOMBRE)}</option>`).join('');
+    actSel.value = '';
+  }
+  const cont = document.getElementById('lista-alumnos-extra');
+  if (cont) cont.innerHTML = '<p style="color:var(--text3);font-size:13px">Selecciona una actividad para ver el listado.</p>';
+  const wrap = document.getElementById('as-guardar-wrap');
+  if (wrap) wrap.style.display = 'none';
+  const info = document.getElementById('as-monitor-info');
+  if (info) info.innerHTML = '';
+};
 
 async function _repararInscEventos() {
   const btn = document.querySelector('[onclick="_repararInscEventos()"]');
@@ -12993,6 +13049,25 @@ function cargarListaExtra() {
   const fecha  = document.getElementById('as-fecha')?.value;
   const cont   = document.getElementById('lista-alumnos-extra');
   const wrap   = document.getElementById('as-guardar-wrap');
+
+  // Mostrar monitor asignado a la actividad seleccionada
+  const monInfoEl = document.getElementById('as-monitor-info');
+  if (monInfoEl) {
+    if (actId) {
+      const actObjM = DB.actividades.find(a => String(a.ID) === actId);
+      const monM = actObjM?.ID_MONITOR ? DB.personal.find(p => String(p.ID_MONITOR||'') === String(actObjM.ID_MONITOR)) : null;
+      if (monM) {
+        monInfoEl.innerHTML = `👤 Monitor: <strong>${esc((monM.NOMBRE||'')+(monM.APELLIDOS?' '+monM.APELLIDOS.split(' ')[0]:''))}</strong>`;
+      } else if (actObjM?.ID_MONITOR) {
+        monInfoEl.innerHTML = `<span style="color:var(--amber)">⚠️ Monitor no encontrado en la base de datos</span>`;
+      } else {
+        monInfoEl.innerHTML = `<span style="color:var(--red)">⚠️ Sin monitor asignado</span>`;
+      }
+    } else {
+      monInfoEl.innerHTML = '';
+    }
+  }
+
   if (!actId || !cont) return;
 
   const diaHoy = fecha ? sinTildes(diaDeSemana(fecha)) : '';
