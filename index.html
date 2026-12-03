@@ -3585,11 +3585,24 @@ function _comMesActual() {
 
 function _renderCom() {
   const cfg = _COM_TIPOS[_comTipo] || _COM_TIPOS.COBRO;
+  const centrosDisp = [...new Set(DB.alumnos.map(a=>(a.CENTRO||'').trim()).filter(c=>c&&esCentroEscolar(c)))].sort((a,b)=>a.localeCompare(b,'es'));
+
+  // IDs de actividades con al menos una inscripción activa en el centro seleccionado
+  const actIdsEnCentro = _comFiltros.centro
+    ? new Set(DB.inscripciones
+        .filter(i => String(i.ESTADO||'').toUpperCase() === 'ACTIVA')
+        .filter(i => {
+          const alu = DB.alumnos.find(a => String(a.ID_ALUMNO) === String(i.ID_ALUMNO));
+          return alu && (alu.CENTRO||'').trim() === _comFiltros.centro;
+        })
+        .map(i => String(i.ID_ACTIVIDAD)))
+    : null;
+
   const actsLinea = DB.actividades.filter(a =>
     (!_comFiltros.linea || (_comFiltros.linea==='EXTRAESCOLARES'&&esExtraescolar(a.LINEA||'')) || (_comFiltros.linea==='FUTBOL'&&esFutbol(a.LINEA||'')))
     && String(a.ACTIVA||'').toUpperCase().startsWith('S')
+    && (!actIdsEnCentro || actIdsEnCentro.has(String(a.ID)))
   );
-  const centrosDisp = [...new Set(DB.alumnos.map(a=>(a.CENTRO||'').trim()).filter(c=>c&&esCentroEscolar(c)))].sort((a,b)=>a.localeCompare(b,'es'));
 
   const meses = [...new Set(DB.pagos.map(p=>String(p.MES||'')).filter(Boolean))].sort().reverse();
   if (cfg.needsMes && !meses.includes(_comFiltros.mes) && meses.length) _comFiltros.mes = meses[0];
@@ -3746,7 +3759,7 @@ function _renderContactosAmpa() {
 
 function _comSetLinea(v)   { _comFiltros.linea = v; _comFiltros.actIds = new Set(); _renderCom(); }
 function _comSetMes(v)     { _comFiltros.mes   = v; _renderCom(); }
-function _comSetCentro(v)  { _comFiltros.centro = v; _renderCom(); }
+function _comSetCentro(v)  { _comFiltros.centro = v; _comFiltros.actIds = new Set(); _renderCom(); }
 function _comSetTipo(v)  { _comTipo = v; _comNota = ''; _comMsgCustom = null; _renderCom(); }
 function _comToggleAct(id) {
   if (_comFiltros.actIds.has(id)) _comFiltros.actIds.delete(id); else _comFiltros.actIds.add(id);
