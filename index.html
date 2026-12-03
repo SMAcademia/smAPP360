@@ -4943,23 +4943,47 @@ function facturaDesdePago(p) {
   if (esExterno) {
     cliNombre = (p.NOTAS||'').split('\n')[0].replace(/^Pagador:\s*/,'').trim();
   } else {
-    // 1. Buscar por ID_CLIENTE del pago
     let cli = p.ID_CLIENTE
       ? DB.clientes.find(c => String(c.ID_CLIENTE||c.ID) === String(p.ID_CLIENTE))
       : null;
-    // 2. Si no, buscar a través del alumno → su ID_CLIENTE
     if (!cli && p.ID_ALUMNO) {
       const alu = DB.alumnos.find(a => String(a.ID_ALUMNO) === String(p.ID_ALUMNO));
       if (alu?.ID_CLIENTE) {
         cli = DB.clientes.find(c => String(c.ID_CLIENTE||c.ID) === String(alu.ID_CLIENTE));
       }
     }
-    cliId    = cli ? String(cli.ID_CLIENTE||cli.ID||'') : (p.ID_CLIENTE||'');
+    cliId     = cli ? String(cli.ID_CLIENTE||cli.ID||'') : (p.ID_CLIENTE||'');
     cliNombre = cli ? `${cli.NOMBRE||''} ${cli.APELLIDOS||''}`.trim() : '';
   }
 
-  const mes      = p.MES ? ` — ${p.MES}` : '';
-  const concepto = `${p.SERVICIO||'Servicio'}${mes}`;
+  // Resolver el cliId de cualquier pago (por ID_CLIENTE o por alumno)
+  const _resolverCli = sp => {
+    if (sp.ID_CLIENTE) return String(sp.ID_CLIENTE);
+    if (sp.ID_ALUMNO) {
+      const a = DB.alumnos.find(x => String(x.ID_ALUMNO)===String(sp.ID_ALUMNO));
+      return a?.ID_CLIENTE ? String(a.ID_CLIENTE) : '';
+    }
+    return '';
+  };
+
+  // Buscar pagos del mismo cliente y mes sin factura (incluido el pago actual)
+  const pMes = String(p.MES||'').trim();
+  const pId  = String(p.ID_PAGO||p.ID||'');
+  const siblings = !esExterno && cliId ? (DB.pagos||[]).filter(sp => {
+    if (String(sp.ID_PAGO||sp.ID||'') === pId) return false;
+    if (sp.ID_FACTURA) return false;
+    return String(sp.MES||'').trim() === pMes && _resolverCli(sp) === cliId;
+  }) : [];
+
+  const todos      = [p, ...siblings];
+  const totalBase  = todos.reduce((s,x) => s + (parseFloat(x.IMPORTE||x.TOTAL_ESPERADO)||0), 0);
+  const totalDesc  = todos.reduce((s,x) => s + (parseFloat(x.DESC_EUR)||0), 0);
+  const mes        = pMes ? ` — ${pMes}` : '';
+  const concepto   = todos.length > 1
+    ? todos.map(x => x.SERVICIO||'Servicio').join(' + ') + mes
+    : `${p.SERVICIO||'Servicio'}${mes}`;
+  const allIds     = todos.map(x => x.ID_PAGO||x.ID||'').filter(Boolean);
+
   const metodosMap = {
     BIZUM: 'Transferencia bancaria', TRANSFERENCIA: 'Transferencia bancaria',
     EFECTIVO: 'Efectivo', 'DOMICILIACIÓN': 'Domiciliación bancaria',
@@ -4971,12 +4995,12 @@ function facturaDesdePago(p) {
     ID_CLIENTE:     cliId,
     CLIENTE_NOMBRE: cliNombre,
     CONCEPTO:       concepto,
-    BASE_IMPONIBLE: parseFloat(p.IMPORTE || p.TOTAL_ESPERADO || 0),
-    DESCUENTO:      parseFloat(p.DESC_EUR || 0) || 0,
+    BASE_IMPONIBLE: totalBase,
+    DESCUENTO:      totalDesc,
     TIPO_IMPUESTO:  'EXENTO',
     FORMA_PAGO:     metodosMap[p.MÉTODO||''] || '',
     ESTADO_AEAT:    'EMITIDA',
-    _fromPagoId:    p.ID_PAGO || p.ID || '',
+    _fromPagoIds:   allIds,
     _cliLibre:      esExterno ? cliNombre : '',
   });
 }
@@ -7095,9 +7119,9 @@ function facturas() {
 
 function modalFactura(f) {
   f = f || {};
-  const isNew      = !f.ID_FACTURA;
-  const fromPagoId = f._fromPagoId || '';
-  const cliLibre   = f._cliLibre   || '';
+  const isNew       = !f.ID_FACTURA;
+  const fromPagoIds = f._fromPagoIds || (f._fromPagoId ? [f._fromPagoId] : []);
+  const cliLibre    = f._cliLibre   || '';
 
   const clientes = DB.clientes.map(c => {
     const sel = f.ID_CLIENTE
@@ -7106,15 +7130,15 @@ function modalFactura(f) {
     return `<option value="${esc(c.ID_CLIENTE||c.ID)}" ${sel?'selected':''}>${esc(c.NOMBRE||'')} ${esc(c.APELLIDOS||'')}</option>`;
   }).join('');
 
-  const bannerPago = fromPagoId
+  const bannerPago = fromPagoIds.length
     ? `<div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:8px 12px;margin-bottom:4px;font-size:12px;display:flex;align-items:center;gap:8px">
-        <span style="color:var(--g1);font-weight:700">↑ Pago</span>
-        <span style="color:var(--text2)">Datos importados desde el pago <strong>${esc(fromPagoId)}</strong>. Al guardar, la factura quedará vinculada.</span>
+        <span style="color:var(--g1);font-weight:700">↑ ${fromPagoIds.length > 1 ? fromPagoIds.length+' pagos' : 'Pago'}</span>
+        <span style="color:var(--text2)">Datos importados desde ${fromPagoIds.length > 1 ? 'los pagos' : 'el pago'} <strong>${fromPagoIds.map(esc).join(', ')}</strong>. Al guardar quedarán todos vinculados.</span>
       </div>` : '';
 
   openModal(isNew ? 'Nueva factura VeriFactu' : 'Editar factura', `
     ${bannerPago}
-    <input type="hidden" id="fac-pago-origen" value="${esc(fromPagoId)}">
+    <input type="hidden" id="fac-pago-origen" value="${esc(JSON.stringify(fromPagoIds))}">
     <div class="form-grid">
       <div class="field"><label>Fecha expedición <span class="req">*</span></label>
         <input type="date" id="fac-fecha" value="${esc(f.FECHA_EXP||new Date().toISOString().slice(0,10))}"></div>
@@ -7311,7 +7335,10 @@ async function saveFactura(isNew, id) {
   const nifRec    = (document.getElementById('fac-nif-rec')?.value||'').trim().toUpperCase();
   const descuento = parseFloat(document.getElementById('fac-descuento')?.value||0)||0;
   const formaPago = document.getElementById('fac-forma-pago')?.value||'';
-  const pagoOrigen = document.getElementById('fac-pago-origen')?.value||'';
+  const pagoOrigenRaw = document.getElementById('fac-pago-origen')?.value||'';
+  let pagoOrigenes = [];
+  try { pagoOrigenes = JSON.parse(pagoOrigenRaw); if (!Array.isArray(pagoOrigenes)) pagoOrigenes = pagoOrigenRaw ? [pagoOrigenRaw] : []; }
+  catch(_) { pagoOrigenes = pagoOrigenRaw ? [pagoOrigenRaw] : []; }
 
   if (!fecha||!desc||!base||(!cliId&&!cliLibre)) {
     showToast('Rellena todos los campos obligatorios','error'); return;
@@ -7366,8 +7393,8 @@ async function saveFactura(isNew, id) {
 
   writeToSheet('FACTURAS', row, isNew ? null : id)
     .then(() => {
-      if (pagoOrigen) {
-        return writeToSheet('PAGOS', { ID_FACTURA: numFac }, pagoOrigen);
+      if (pagoOrigenes.length) {
+        return Promise.all(pagoOrigenes.map(pid => writeToSheet('PAGOS', { ID_FACTURA: numFac }, pid)));
       }
     })
     .then(() => {
