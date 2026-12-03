@@ -4740,6 +4740,9 @@ function autorellenarPago(mantenerImportes) {
 const LINEAS_EXT = ['AMPA','CLUB','ENTRENADOR','EXTERNO'];
 let _pgFiltro = 'TODOS';
 let _pgSort   = { col: 'ID', dir: -1 };
+let _ausFiltr    = '';   // filtro activo en ausencias(): '' | 'EN_CURSO' | 'PENDIENTES'
+let _ausTrab     = '';   // filtro de trabajador en ausencias()
+let _extraResMes = '';   // mes seleccionado en extraResumen()
 
 function _servicioVisible(servicio) {
   if (!servicio) return '—';
