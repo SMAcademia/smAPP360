@@ -1264,6 +1264,7 @@ function _mesNorm(m) {
 function esFutbol(l)       { const u=sinTildes(l); return u.includes('FUTBOL'); }
 function esExtraescolar(l) { return sinTildes(l).includes('EXTRAESCOLAR'); }
 function esBonoUsos(nombre, insc){ const n=sinTildes(nombre||''); const porNombre = n.includes('BONO'); const porObs = insc && /USOS:\d+/i.test(String(insc.OBSERVACIONES||'')); return porNombre || porObs; }
+function esDiaSueltoGenerico(nombre){ const n=sinTildes(nombre||''); return n.includes('DIA SUELTO'); }
 function bonoCapacidad(nombre){ const m=sinTildes(nombre||'').match(/(\d+)/); return m?parseInt(m[1]):10; }
 function bonoUsosCont(insc){ const m=String(insc.OBSERVACIONES||'').match(/USOS:(\d+)/i); return m?parseInt(m[1]):0; }
 // Entradas en FECHAS: "YYYY-MM-DD" (manual) o "YYYY-MM-DD:actId" (auto, para idempotencia por sesión)
@@ -12252,7 +12253,7 @@ async function _guardarListaEnModal(sesionId, fecha) {
 // ══════════════════════════════════════════════════════════════════════════
 //  MÓDULO: AUSENCIAS (personal)
 // ══════════════════════════════════════════════════════════════════════════
-function ausencias() {
+function ausencias(filtr, trabFiltro) {
   document.getElementById('topbar-actions').innerHTML = '';
   const canEdit = isAdmin();
   const canView = canEdit || isAmpa() || isMonitor() || isEntrenador();
