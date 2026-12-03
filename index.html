@@ -4535,12 +4535,14 @@ function _gmPreview() {
     if (!cli) continue;
     const aluIds = [...data.aluIds];
     const mesFiltroNorm = _mesNorm(_gmMes);
-    const yaTiene = DB.pagos.some(p => {
-      const esCli = String(p.ID_CLIENTE)===cliId || aluIds.includes(String(p.ID_ALUMNO));
-      const noAnulado = !['ANULADO','ANULADA'].includes(String(p.ESTADO||'').toUpperCase());
-      return esCli && _mesNorm(p.MES)===mesFiltroNorm && noAnulado;
-    });
-    if (yaTiene) continue;
+    // Per-alumno duplicate check: skip only the alumno that already has a pago, not the whole client
+    const aluConPago = new Set(
+      (DB.pagos||[]).filter(p => {
+        const noAnulado = !['ANULADO','ANULADA'].includes(String(p.ESTADO||'').toUpperCase());
+        return noAnulado && _mesNorm(String(p.MES||'')) === mesFiltroNorm && aluIds.includes(String(p.ID_ALUMNO));
+      }).map(p => String(p.ID_ALUMNO))
+    );
+    if (aluConPago.size >= aluIds.length) continue; // all alumnos already have pagos
     const perAlu = aluIds.map(aluId => {
       const aluIns = data.inscs.filter(i=>String(i.ID_ALUMNO)===aluId)
         .map(i=>({ ins:i, act: DB.actividades.find(a=>String(a.ID)===String(i.ID_ACTIVIDAD)) }))
@@ -4558,13 +4560,14 @@ function _gmPreview() {
     });
     perAlu.sort((a,b)=>b.post-a.post);
     perAlu.forEach(({aluId,billable,raw,post},idx) => {
+      if (aluConPago.has(aluId)) return; // ya tiene pago este mes
       const hermPct  = idx > 0 ? 0.10 : 0;
       const final    = post*(1-hermPct);
       if (!final || final <= 0) return;
       const descEur  = raw-final;
       const subvIds  = new Set((DB.actividades||[]).filter(a=>String(a.SUBVENCIONADA||'').toUpperCase().startsWith('S')).map(a=>String(a.ID||'')));
       const visActs  = billable.filter(x => !subvIds.has(String(x.act.ID||'')));
-      const servicios= (visActs.length ? visActs : billable).map(x=>x.act.NOMBRE).join(' + ');
+      const servicios= (visActs.length ? visActs : billable).map(x=>fmtActNombre(x.act)).join(' + ');
       const insId    = billable[0]?.ins?.ID_INSCRIPCION||billable[0]?.ins?.ID||'';
       const linea    = billable[0]?.act?.LINEA||'';
       const alu      = DB.alumnos.find(a=>String(a.ID_ALUMNO)===aluId);
@@ -4880,6 +4883,10 @@ function pagos(filtro) {
           const cif    = pe ? pe.CIF : '';
           return `<span style="font-size:12px">${esc(nombre)||'Pagador externo'}${cif?` <span style="color:var(--text3);font-size:10px">${esc(cif)}</span>`:''}`;
         }
+        if (p.ID_CLIENTE) {
+          const cli = DB.clientes.find(c => String(c.ID_CLIENTE) === String(p.ID_CLIENTE));
+          if (cli) return `<span title="ID alumno no encontrado">${esc(`${cli.NOMBRE||''} ${cli.APELLIDOS||''}`.trim())}</span>`;
+        }
         return esc(p.ID_ALUMNO||'—');
       })()}</td>
       <td>${lineaBadge}${esc(_servicioVisible(p.SERVICIO))}</td>
@@ -4967,9 +4974,33 @@ function facturaDesdePago(p) {
     return '';
   };
 
-  // Buscar pagos del mismo cliente y mes sin factura (incluido el pago actual)
   const pMes = String(p.MES||'').trim();
   const pId  = String(p.ID_PAGO||p.ID||'');
+
+  // Si hay una factura activa para el mismo cliente y mes, ofrecer vincular en lugar de crear nueva
+  if (!esExterno && cliId) {
+    const mesFN = _mesNorm(pMes);
+    const facId = (DB.pagos||[]).find(sp => {
+      if (String(sp.ID_PAGO||sp.ID||'') === pId) return false;
+      if (!sp.ID_FACTURA) return false;
+      return _mesNorm(String(sp.MES||'')) === mesFN && _resolverCli(sp) === cliId;
+    })?.ID_FACTURA || null;
+    const facExistente = facId
+      ? (DB.facturas||[]).find(f => String(f.ID_FACTURA||'') === String(facId) && String(f.ESTADO||'').toUpperCase() !== 'ANULADA')
+      : null;
+    if (facExistente) {
+      openModal(
+        'Pago ya incluido en factura',
+        `<p>Este cliente tiene la factura <strong>${esc(facExistente.ID_FACTURA)}</strong> emitida para <strong>${esc(pMes)}</strong>.</p>
+         <p style="font-size:13px;color:var(--text3)">¿Vincular este pago a esa factura existente?</p>`,
+        `<button class="btn" onclick="_vincularPagoAFactura('${esc(pId)}','${esc(facExistente.ID_FACTURA)}')">Vincular a ${esc(facExistente.ID_FACTURA)}</button>
+         <button class="btn btn-secondary" onclick="closeModal()">Cancelar</button>`
+      );
+      return;
+    }
+  }
+
+  // Buscar pagos del mismo cliente y mes sin factura (incluido el pago actual)
   const siblings = !esExterno && cliId ? (DB.pagos||[]).filter(sp => {
     if (String(sp.ID_PAGO||sp.ID||'') === pId) return false;
     if (sp.ID_FACTURA) return false;
@@ -5004,6 +5035,18 @@ function facturaDesdePago(p) {
     _fromPagoIds:   allIds,
     _cliLibre:      esExterno ? cliNombre : '',
   });
+}
+
+async function _vincularPagoAFactura(pagoId, facId) {
+  try {
+    await writeToSheet('PAGOS', { ID_FACTURA: facId }, pagoId);
+    await loadAllData();
+    closeModal();
+    showToast('Pago vinculado a ' + facId);
+    pagos();
+  } catch(e) {
+    showToast(e.message || 'Error al vincular pago', 'error');
+  }
 }
 
 function modalPago(p) {
