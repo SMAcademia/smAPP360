@@ -1264,6 +1264,7 @@ function _mesNorm(m) {
 function esFutbol(l)        { const u=sinTildes(l); return u.includes('FUTBOL'); }
 function esExtraescolar(l)  { return sinTildes(l).includes('EXTRAESCOLAR'); }
 function esCentroEscolar(c) { return /^(CEIP|IES|CEPA|EEI|CEE|CPEPA|CRA|CPI|CIFP|EOI)\b/i.test((c||'').trim()); }
+function fmtActNombre(a)    { const c=(a.CENTRO||'').trim(); return (a.NOMBRE||'')+(esCentroEscolar(c)?(' · '+c):''); }
 function esBonoUsos(nombre, insc){ const n=sinTildes(nombre||''); const porNombre = n.includes('BONO'); const porObs = insc && /USOS:\d+/i.test(String(insc.OBSERVACIONES||'')); return porNombre || porObs; }
 function esDiaSueltoGenerico(nombre){ const n=sinTildes(nombre||''); return n.includes('DIA SUELTO'); }
 function bonoCapacidad(nombre){ const m=sinTildes(nombre||'').match(/(\d+)/); return m?parseInt(m[1]):10; }
@@ -2300,7 +2301,7 @@ function preinscripciones() {
 }
 
 function modalNuevaPreinscripcion() {
-  const actOpts = DB.actividades.map(a=>`<option value="${esc(a.NOMBRE||a.ID)}">${esc(a.NOMBRE||a.ID)}</option>`).join('');
+  const actOpts = DB.actividades.map(a=>`<option value="${esc(a.NOMBRE||a.ID)}">${esc(fmtActNombre(a)||a.ID)}</option>`).join('');
   const cursoOpts = ['INFANTIL 3 AÑOS','INFANTIL 4 AÑOS','INFANTIL 5 AÑOS','1º PRIMARIA','2º PRIMARIA','3º PRIMARIA','4º PRIMARIA','5º PRIMARIA','6º PRIMARIA','1º ESO','2º ESO','3º ESO','4º ESO','AULA ENCLAVE']
     .map(c=>`<option value="${c}">${c}</option>`).join('');
   openModal('Nueva preinscripción manual', `
@@ -2626,7 +2627,7 @@ function _infoActividad(act) {
 function _insActEntryHtml(idx, i, locked) {
   i = i || {};
   const opsAct = DB.actividades.filter(a => String(a.ACTIVA||'').toUpperCase().startsWith('S'))
-    .map(a => `<option value="${a.ID}" ${String(i.ID_ACTIVIDAD)===String(a.ID)?'selected':''}>${esc(a.NOMBRE)}${a.DIAS_SEMANA?' ('+fmtDias(a.DIAS_SEMANA)+')':''}</option>`).join('');
+    .map(a => `<option value="${a.ID}" ${String(i.ID_ACTIVIDAD)===String(a.ID)?'selected':''}>${esc(fmtActNombre(a))}${a.DIAS_SEMANA?' ('+fmtDias(a.DIAS_SEMANA)+')':''}</option>`).join('');
   const actSel = i.ID_ACTIVIDAD ? DB.actividades.find(a => String(a.ID) === String(i.ID_ACTIVIDAD)) : null;
   const diasActRaw = actSel?.DIAS_SEMANA ? String(actSel.DIAS_SEMANA).split(',').map(d=>d.trim()).filter(Boolean) : [];
   const diasIns = diasInscripcion(i);
@@ -2834,7 +2835,7 @@ function modalCambioActividad(aluId, inscId) {
       data-grupo="${esc(i.GRUPO||'')}"
       data-linea="${esc(i.LINEA||'')}"
       ${String(i.ID_INSCRIPCION) === String(inscActual?.ID_INSCRIPCION) ? 'selected' : ''}
-    >${esc(act?.NOMBRE || i.ID_ACTIVIDAD)} ${i.GRUPO ? '· Gr.' + i.GRUPO : ''} — ${fmtEur(i.PRECIO_ACORDADO)}</option>`;
+    >${esc(act ? fmtActNombre(act) : i.ID_ACTIVIDAD)} ${i.GRUPO ? '· Gr.' + i.GRUPO : ''} — ${fmtEur(i.PRECIO_ACORDADO)}</option>`;
   }).join('');
 
   // Actividades activas, preferentemente de la misma línea
@@ -2850,7 +2851,7 @@ function modalCambioActividad(aluId, inscId) {
     `<option value="${esc(String(a.ID))}"
       data-precio="${parseFloat(a.PRECIO||0).toFixed(2)}"
       data-linea="${esc(a.LINEA||'')}"
-    >${esc(a.NOMBRE)}${a.LINEA && a.LINEA !== lineaRef ? ' [' + esc(a.LINEA) + ']' : ''}</option>`
+    >${esc(fmtActNombre(a))}${a.LINEA && a.LINEA !== lineaRef ? ' [' + esc(a.LINEA) + ']' : ''}</option>`
   ).join('');
 
   const precioInit = parseFloat(inscActual?.PRECIO_ACORDADO || 0).toFixed(2);
@@ -3088,7 +3089,7 @@ let _rcActCount = {};
 function _rcActEntryHtml(aluIdx, actIdx) {
   const opsAct = DB.actividades
     .filter(a => String(a.ACTIVA||'').toUpperCase().startsWith('S'))
-    .map(a => '<option value="' + a.ID + '">' + esc(a.NOMBRE) + '</option>').join('');
+    .map(a => '<option value="' + a.ID + '">' + esc(fmtActNombre(a)) + '</option>').join('');
   return '<div class="ins-act-entry" data-alu="' + aluIdx + '" data-act="' + actIdx + '" style="border:1px solid var(--border2);border-radius:8px;padding:10px;margin-bottom:6px;position:relative">'
     + '<button type="button" onclick="quitarRcAct(' + aluIdx + ',' + actIdx + ')" style="position:absolute;top:6px;right:6px;background:none;border:none;cursor:pointer;font-size:16px;color:var(--text3)">×</button>'
     + '<div style="display:grid;grid-template-columns:1fr 85px 85px;gap:8px;align-items:end;padding-right:24px">'
@@ -4699,7 +4700,7 @@ function _ofrecerWAConfirmPago(row) {
 function _opcionesInscPago(aluId, selId, forceId, excludeId) {
   function _buildOpt(i, selId) {
     const act    = DB.actividades.find(a => String(a.ID) === String(i.ID_ACTIVIDAD));
-    const nom    = act ? act.NOMBRE : (i.ID_ACTIVIDAD||'Actividad');
+    const nom    = act ? fmtActNombre(act) : (i.ID_ACTIVIDAD||'Actividad');
     const grp    = i.GRUPO ? ' Gr.'+i.GRUPO : '';
     const bruto  = parseFloat(i.PRECIO_ACORDADO||0);
     const dto    = parseFloat(i.DESCUENTO||0);
@@ -10391,7 +10392,7 @@ function asistenciasExtra() {
           <label>Actividad / Grupo</label>
           <select id="as-act" onchange="cargarListaExtra()">
             <option value="">— Selecciona actividad —</option>
-            ${actsFiltradas.map(a=>`<option value="${a.ID}">${esc(a.NOMBRE)}</option>`).join('')}
+            ${actsFiltradas.map(a=>`<option value="${a.ID}">${esc(fmtActNombre(a))}</option>`).join('')}
           </select>
         </div>
         <div id="as-monitor-info" style="font-size:12px;color:var(--text3);margin-bottom:14px;min-height:16px"></div>
@@ -10473,7 +10474,7 @@ window._asistSetCentro = function(v) {
   const actSel = document.getElementById('as-act');
   if (actSel) {
     actSel.innerHTML = '<option value="">— Selecciona actividad —</option>'
-      + filtradas.map(a => `<option value="${a.ID}">${esc(a.NOMBRE)}</option>`).join('');
+      + filtradas.map(a => `<option value="${a.ID}">${esc(fmtActNombre(a))}</option>`).join('');
     actSel.value = '';
   }
   const cont = document.getElementById('lista-alumnos-extra');
