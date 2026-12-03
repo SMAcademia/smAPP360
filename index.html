@@ -4784,6 +4784,7 @@ let _ausFiltr    = '';   // filtro activo en ausencias(): '' | 'EN_CURSO' | 'PEN
 let _ausTrab     = '';   // filtro de trabajador en ausencias()
 let _extraResMes = '';   // mes seleccionado en extraResumen()
 let _aluFiltCentro = ''; // filtro de centro en alumnos()
+let _lstFiltCentro = ''; // filtro de centro en listados()
 
 function _servicioVisible(servicio) {
   if (!servicio) return '—';
@@ -11175,9 +11176,23 @@ function listados() {
   'use strict';
   const canEdit = false; // módulo siempre de solo lectura
 
-  // Actividades extraescolares activas, ordenadas alfabéticamente
+  // Centros escolares disponibles
+  const centrosLst = [...new Set(
+    (DB.alumnos||[]).map(a=>(a.CENTRO||'').trim()).filter(c=>c&&esCentroEscolar(c))
+  )].sort((a,b)=>a.localeCompare(b,'es'));
+
+  // IDs de actividades con inscripciones activas en el centro seleccionado
+  const actIdsEnCentro = _lstFiltCentro
+    ? new Set((DB.inscripciones||[])
+        .filter(i => String(i.ESTADO||'').toUpperCase()==='ACTIVA')
+        .filter(i => { const a=(DB.alumnos||[]).find(x=>String(x.ID_ALUMNO)===String(i.ID_ALUMNO)); return a&&(a.CENTRO||'').trim()===_lstFiltCentro; })
+        .map(i => String(i.ID_ACTIVIDAD)))
+    : null;
+
+  // Actividades extraescolares activas, filtradas por centro si procede
   const actsDisp = (DB.actividades || [])
-    .filter(a => esExtraescolar(a.LINEA||'') && String(a.ACTIVO||'S').toUpperCase().startsWith('S'))
+    .filter(a => esExtraescolar(a.LINEA||'') && String(a.ACTIVO||'S').toUpperCase().startsWith('S')
+      && (!actIdsEnCentro || actIdsEnCentro.has(String(a.ID))))
     .sort((a,b) => (a.NOMBRE||'').localeCompare(b.NOMBRE||'','es'));
 
   // Estado: qué actividades están seleccionadas (por defecto todas)
@@ -11192,6 +11207,7 @@ function listados() {
     return sortAlumnos((DB.alumnos||[]).filter(a =>
       ids.has(String(a.ID_ALUMNO)) &&
       String(a.ACTIVO||'S').toUpperCase().startsWith('S') &&
+      (!_lstFiltCentro || (a.CENTRO||'').trim()===_lstFiltCentro) &&
       (!isAmpa() || !currentUser?.ampaId || _centroAmpaMatch(a.CENTRO, currentUser.ampaId))
     ));
   }
@@ -11302,8 +11318,23 @@ function listados() {
   document.getElementById('topbar-actions').innerHTML = '';
   topbarBtn('↓ Descargar PDF', () => window._lstDescargarPDF(), 'btn-secondary');
 
+  const chipC = (lbl, val) => {
+    const act = _lstFiltCentro === val;
+    return `<button type="button" onclick="window._lstSetCentro('${val.replace(/'/g,"\\'")}')"`
+      +` style="padding:4px 14px;border:1.5px solid ${act?'var(--accent)':'var(--border2)'};border-radius:20px;`
+      +`background:${act?'var(--accent)':'var(--bg2)'};color:${act?'#fff':'var(--text)'};`
+      +`cursor:pointer;font-size:12px;font-weight:${act?'600':'400'}">${esc(lbl)}</button>`;
+  };
+  const centroChipsHtml = centrosLst.length > 1
+    ? `<div style="margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid var(--border)">
+        <span style="font-size:11px;font-weight:700;color:var(--text3);text-transform:uppercase;letter-spacing:.06em;margin-right:8px">Centro</span>
+        ${chipC('Todos','')}${centrosLst.map(c=>chipC(c,c)).join('')}
+       </div>`
+    : '';
+
   render(`<div style="display:grid;gap:14px">
     <div class="card" style="padding:12px 16px">
+      ${centroChipsHtml}
       <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap">
         <span style="font-size:11px;font-weight:700;color:var(--text3);text-transform:uppercase;letter-spacing:.06em">Filtrar actividades</span>
         <button class="btn btn-sm btn-secondary" onclick="window._listadosTodos(true)" style="font-size:11px;padding:2px 8px">Todas</button>
@@ -11315,6 +11346,7 @@ function listados() {
   </div>`);
 
   window._listadosTodos = toggleAll;
+  window._lstSetCentro  = function(v) { _lstFiltCentro = v; listados(); };
   renderContent();
 }
 
