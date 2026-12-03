@@ -1363,7 +1363,7 @@ function fmtHora(v) {
       if (d.getFullYear() <= 1900) {
         return String(d.getUTCHours()).padStart(2,'0') + ':' + String(d.getUTCMinutes()).padStart(2,'0');
       }
-      return d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Madrid' });
+      return d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit', timeZone: 'Atlantic/Canary' });
     }
   } catch(_) {}
   return s;
@@ -1661,17 +1661,29 @@ function guardarCliente(id) {
 // ══════════════════════════════════════════════════════════════════════════
 //  MÓDULO: ALUMNOS
 // ══════════════════════════════════════════════════════════════════════════
-function alumnos() {
+function alumnos(filtCentro) {
+  if (filtCentro !== undefined) _aluFiltCentro = filtCentro;
   document.getElementById('topbar-actions').innerHTML = '';
   topbarBtn('+ Nuevo alumno', () => modalAlumno());
   topbarBtn('↓ Exportar PDF', () => modalExportarAlumnosPDF(), 'btn-secondary');
 
-  const futbol = DB.alumnos.filter(a => esFutbol(a.LINEA||''));
-  const extra  = DB.alumnos.filter(a => esExtraescolar(a.LINEA||''));
-  const sinCat = DB.alumnos.filter(a => !esFutbol(a.LINEA||'') && !esExtraescolar(a.LINEA||''));
+  const todosCentros = [...new Set(DB.alumnos.map(a=>(a.CENTRO||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es'));
+  const aluFiltrados = _aluFiltCentro
+    ? DB.alumnos.filter(a => (a.CENTRO||'').trim() === _aluFiltCentro)
+    : DB.alumnos;
+
+  const futbol = aluFiltrados.filter(a => esFutbol(a.LINEA||''));
+  const extra  = aluFiltrados.filter(a => esExtraescolar(a.LINEA||''));
+  const sinCat = aluFiltrados.filter(a => !esFutbol(a.LINEA||'') && !esExtraescolar(a.LINEA||''));
   // Agrupar extraescolares por CENTRO
   const centrosExtra = [...new Set(extra.map(a=>(a.CENTRO||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es'));
   const extraSinCentro = extra.filter(a=>!(a.CENTRO||'').trim());
+
+  const chipStyle = (active) => `padding:5px 14px;border:1.5px solid ${active?'var(--accent)':'var(--border2)'};border-radius:20px;background:${active?'var(--accent)':'var(--bg2)'};color:${active?'#fff':'var(--text)'};cursor:pointer;font-size:12px;font-weight:${active?'600':'400'}`;
+  const centroChips = '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:4px">'
+    +'<button type="button" onclick="alumnos(\'\')" style="'+chipStyle(!_aluFiltCentro)+'">Todos</button>'
+    +todosCentros.map(c=>'<button type="button" onclick="alumnos(\''+c.replace(/'/g,"\\'")+'\')" style="'+chipStyle(_aluFiltCentro===c)+'">'+esc(c)+'</button>').join('')
+    +'</div>';
 
   const filaAlumno = (a, mostrarCentro) => {
     const cli = DB.clientes.find(c => String(c.ID_CLIENTE) === String(a.ID_CLIENTE));
@@ -1707,11 +1719,15 @@ function alumnos() {
       </div>`;
   };
 
-  const totalActivos = DB.alumnos.filter(a=>String(a.ACTIVO||'S').toUpperCase().startsWith('S')).length;
+  const totalActivos = aluFiltrados.filter(a=>String(a.ACTIVO||'S').toUpperCase().startsWith('S')).length;
   render(`
     <div style="display:grid;gap:16px">
+      <div class="card" style="padding:12px 20px">
+        <div style="font-size:12px;font-weight:600;margin-bottom:8px;color:var(--text3)">Filtrar por centro</div>
+        ${centroChips}
+      </div>
       <div class="kpis" style="margin-bottom:0">
-        <div class="kpi"><div class="kpi-n">${DB.alumnos.length}</div><div class="kpi-l">Total alumnos</div></div>
+        <div class="kpi"><div class="kpi-n">${aluFiltrados.length}</div><div class="kpi-l">Total alumnos</div></div>
         <div class="kpi"><div class="kpi-n" style="color:var(--green)">${totalActivos}</div><div class="kpi-l">Activos</div></div>
         <div class="kpi"><div class="kpi-n">${futbol.length}</div><div class="kpi-l">⚽ SM Fútbol</div></div>
         <div class="kpi"><div class="kpi-n">${extra.length}</div><div class="kpi-l">🎨 Extraescolares</div></div>
@@ -3413,7 +3429,7 @@ async function guardarRegistroCompleto() {
 // ══════════════════════════════════════════════════════════════════════════
 //  MÓDULO: COMUNICACIÓN
 // ══════════════════════════════════════════════════════════════════════════
-let _comFiltros = { linea: 'EXTRAESCOLARES', actIds: new Set(), mes: '' };
+let _comFiltros = { linea: 'EXTRAESCOLARES', actIds: new Set(), mes: '', centro: '' };
 let _comTipo      = 'COBRO';
 let _comNota      = '';
 let _comMsgCustom = null;
@@ -3572,6 +3588,7 @@ function _renderCom() {
     (!_comFiltros.linea || (_comFiltros.linea==='EXTRAESCOLARES'&&esExtraescolar(a.LINEA||'')) || (_comFiltros.linea==='FUTBOL'&&esFutbol(a.LINEA||'')))
     && String(a.ACTIVA||'').toUpperCase().startsWith('S')
   );
+  const centrosDisp = [...new Set(DB.alumnos.map(a=>(a.CENTRO||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es'));
 
   const meses = [...new Set(DB.pagos.map(p=>String(p.MES||'')).filter(Boolean))].sort().reverse();
   if (cfg.needsMes && !meses.includes(_comFiltros.mes) && meses.length) _comFiltros.mes = meses[0];
@@ -3636,13 +3653,18 @@ function _renderCom() {
         +'<textarea rows="2" style="width:100%;font-size:12px;resize:vertical" placeholder="Ej: La actividad del miércoles 10 queda suspendida por obras..." oninput="_comNota=this.value;_renderCom()" >'+esc(_comNota)+'</textarea></div>'
       : '')
     +'</div>'
-    // — Filtros de línea y actividades
-    +'<div style="display:grid;grid-template-columns:180px 1fr;gap:16px;align-items:start">'
+    // — Filtros de línea, centro y actividades
+    +'<div style="display:grid;grid-template-columns:170px 170px 1fr;gap:16px;align-items:start">'
     +'<div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:6px">Línea</label>'
     +'<select style="width:100%" onchange="_comSetLinea(this.value)">'
     +'<option value="EXTRAESCOLARES"'+(_comFiltros.linea==='EXTRAESCOLARES'?' selected':'')+'>🎒 Extraescolares</option>'
     +'<option value="FUTBOL"'+(_comFiltros.linea==='FUTBOL'?' selected':'')+'>⚽ SM Fútbol</option>'
     +'<option value=""'+(!_comFiltros.linea?' selected':'')+'>Todas</option>'
+    +'</select></div>'
+    +'<div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:6px">Centro</label>'
+    +'<select style="width:100%" onchange="_comSetCentro(this.value)">'
+    +'<option value=""'+(!_comFiltros.centro?' selected':'')+'>Todos los centros</option>'
+    +centrosDisp.map(c=>'<option value="'+esc(c)+'"'+(c===_comFiltros.centro?' selected':'')+'>'+esc(c)+'</option>').join('')
     +'</select></div>'
     +'<div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:6px">Actividades <span style="font-weight:400;color:var(--text3)">(ninguna = todas)</span></label>'
     +'<div style="display:flex;flex-wrap:wrap;gap:6px">'+(chipsHtml||'<span style="font-size:12px;color:var(--text3)">Sin actividades</span>')+'</div></div>'
@@ -3721,8 +3743,9 @@ function _renderContactosAmpa() {
     +'</div>';
 }
 
-function _comSetLinea(v) { _comFiltros.linea = v; _comFiltros.actIds = new Set(); _renderCom(); }
-function _comSetMes(v)   { _comFiltros.mes   = v; _renderCom(); }
+function _comSetLinea(v)   { _comFiltros.linea = v; _comFiltros.actIds = new Set(); _renderCom(); }
+function _comSetMes(v)     { _comFiltros.mes   = v; _renderCom(); }
+function _comSetCentro(v)  { _comFiltros.centro = v; _renderCom(); }
 function _comSetTipo(v)  { _comTipo = v; _comNota = ''; _comMsgCustom = null; _renderCom(); }
 function _comToggleAct(id) {
   if (_comFiltros.actIds.has(id)) _comFiltros.actIds.delete(id); else _comFiltros.actIds.add(id);
@@ -3739,6 +3762,7 @@ function _comFamiliasBonoRenovar() {
     const act = DB.actividades.find(a=>String(a.ID)===String(ins.ID_ACTIVIDAD));
     const alu = DB.alumnos.find(a=>String(a.ID_ALUMNO)===String(ins.ID_ALUMNO));
     if (!alu || !act) return null;
+    if (_comFiltros.centro && (alu.CENTRO||'').trim() !== _comFiltros.centro) return null;
     const cli = DB.clientes.find(c=>String(c.ID_CLIENTE)===String(alu.ID_CLIENTE));
     if (!cli) return null;
     const cap  = bonoCapacidad(act.NOMBRE||'');
@@ -3776,6 +3800,7 @@ function _comTodasFamilias() {
   for (const ins of inscsRel) {
     const alu = DB.alumnos.find(a=>String(a.ID_ALUMNO)===String(ins.ID_ALUMNO));
     if (!alu) continue;
+    if (_comFiltros.centro && (alu.CENTRO||'').trim() !== _comFiltros.centro) continue;
     const cliId = String(alu.ID_CLIENTE);
     if (!byCliente[cliId]) byCliente[cliId] = { aluIds: new Set(), inscs: [] };
     byCliente[cliId].aluIds.add(String(alu.ID_ALUMNO));
@@ -3813,6 +3838,7 @@ function _comFamilias() {
   for (const ins of inscsRel) {
     const alu = DB.alumnos.find(a=>String(a.ID_ALUMNO)===String(ins.ID_ALUMNO));
     if (!alu) continue;
+    if (_comFiltros.centro && (alu.CENTRO||'').trim() !== _comFiltros.centro) continue;
     const cliId = String(alu.ID_CLIENTE);
     if (!byCliente[cliId]) byCliente[cliId] = { aluIds: new Set(), inscs: [] };
     byCliente[cliId].aluIds.add(String(alu.ID_ALUMNO));
@@ -4743,6 +4769,7 @@ let _pgSort   = { col: 'ID', dir: -1 };
 let _ausFiltr    = '';   // filtro activo en ausencias(): '' | 'EN_CURSO' | 'PENDIENTES'
 let _ausTrab     = '';   // filtro de trabajador en ausencias()
 let _extraResMes = '';   // mes seleccionado en extraResumen()
+let _aluFiltCentro = ''; // filtro de centro en alumnos()
 
 function _servicioVisible(servicio) {
   if (!servicio) return '—';
@@ -9821,7 +9848,7 @@ async function guardarFichajeManual() {
 }
 
 function ficharEntrada() {
-  const hora  = new Date().toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'});
+  const hora  = new Intl.DateTimeFormat('es-ES',{timeZone:'Atlantic/Canary',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date());
   const fecha = new Date().toISOString().slice(0,10);
   const myId  = String(currentUser?.id||'');
 
@@ -9869,7 +9896,7 @@ function ficharSalida() {
   );
   if (!entrada) { showToast('No hay entrada fichada hoy','error'); return; }
 
-  const hora = new Date().toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'});
+  const hora = new Intl.DateTimeFormat('es-ES',{timeZone:'Atlantic/Canary',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date());
   const [he,me] = (entrada.HORA_ENTRADA||'00:00').split(':').map(Number);
   const [hs,ms] = hora.split(':').map(Number);
   const mins  = (hs*60+ms) - (he*60+me);
