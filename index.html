@@ -1261,8 +1261,9 @@ function _mesNorm(m) {
   }
   return s;
 }
-function esFutbol(l)       { const u=sinTildes(l); return u.includes('FUTBOL'); }
-function esExtraescolar(l) { return sinTildes(l).includes('EXTRAESCOLAR'); }
+function esFutbol(l)        { const u=sinTildes(l); return u.includes('FUTBOL'); }
+function esExtraescolar(l)  { return sinTildes(l).includes('EXTRAESCOLAR'); }
+function esCentroEscolar(c) { return /^(CEIP|IES|CEPA|EEI|CEE|CPEPA|CRA|CPI|CIFP|EOI)\b/i.test((c||'').trim()); }
 function esBonoUsos(nombre, insc){ const n=sinTildes(nombre||''); const porNombre = n.includes('BONO'); const porObs = insc && /USOS:\d+/i.test(String(insc.OBSERVACIONES||'')); return porNombre || porObs; }
 function esDiaSueltoGenerico(nombre){ const n=sinTildes(nombre||''); return n.includes('DIA SUELTO'); }
 function bonoCapacidad(nombre){ const m=sinTildes(nombre||'').match(/(\d+)/); return m?parseInt(m[1]):10; }
@@ -1667,7 +1668,7 @@ function alumnos(filtCentro) {
   topbarBtn('+ Nuevo alumno', () => modalAlumno());
   topbarBtn('↓ Exportar PDF', () => modalExportarAlumnosPDF(), 'btn-secondary');
 
-  const todosCentros = [...new Set(DB.alumnos.map(a=>(a.CENTRO||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es'));
+  const todosCentros = [...new Set(DB.alumnos.map(a=>(a.CENTRO||'').trim()).filter(c=>c&&esCentroEscolar(c)))].sort((a,b)=>a.localeCompare(b,'es'));
   const aluFiltrados = _aluFiltCentro
     ? DB.alumnos.filter(a => (a.CENTRO||'').trim() === _aluFiltCentro)
     : DB.alumnos;
@@ -3588,7 +3589,7 @@ function _renderCom() {
     (!_comFiltros.linea || (_comFiltros.linea==='EXTRAESCOLARES'&&esExtraescolar(a.LINEA||'')) || (_comFiltros.linea==='FUTBOL'&&esFutbol(a.LINEA||'')))
     && String(a.ACTIVA||'').toUpperCase().startsWith('S')
   );
-  const centrosDisp = [...new Set(DB.alumnos.map(a=>(a.CENTRO||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es'));
+  const centrosDisp = [...new Set(DB.alumnos.map(a=>(a.CENTRO||'').trim()).filter(c=>c&&esCentroEscolar(c)))].sort((a,b)=>a.localeCompare(b,'es'));
 
   const meses = [...new Set(DB.pagos.map(p=>String(p.MES||'')).filter(Boolean))].sort().reverse();
   if (cfg.needsMes && !meses.includes(_comFiltros.mes) && meses.length) _comFiltros.mes = meses[0];
