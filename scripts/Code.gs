@@ -61,6 +61,10 @@ function doGet(e) {
         result = deleteRow(e.parameter.sheet, e.parameter.id);
         break;
 
+      case 'GET_NOMINA_PDF':
+        result = getNominaPdf_(e.parameter.fileId);
+        break;
+
       default:
         result = { ok: false, error: 'Accion desconocida: ' + action };
     }
@@ -78,7 +82,7 @@ function doGet(e) {
 function doPost(e) {
   try {
     var body   = JSON.parse(e.postData.contents);
-    var action = body.action || 'NUEVA_PREINSCRIPCION';
+    var action = body.action || (e && e.parameter && e.parameter.action) || 'NUEVA_PREINSCRIPCION';
     var result;
 
     if (action === 'APPEND') {
@@ -101,6 +105,57 @@ function doPost(e) {
       result = generarPDFFirmado_(body.firmaId);
     } else if (action === 'ENVIAR_DOCS_ASESORIA') {
       result = enviarDocsAsesoria_();
+    } else if (action === 'GET_FACTURAS_DRIVE') {
+      result = getFacturasDrive_();
+    } else if (action === 'GET_DRIVE_FACTURAS_METADATA') {
+      result = getDriveFacturasMetadata_();
+    } else if (action === 'GET_OLD_DB_FACTURAS') {
+      result = getOldDBFacturas_();
+    } else if (action === 'IMPORTAR_FACTURAS_HISTORICAS') {
+      result = importarFacturasHistoricas_(body.filas || []);
+    } else if (action === 'PREPARAR_ASESORIA_DRIVE') {
+      result = prepararAsesoriaEnDrive_(body.anyo || 2026);
+    } else if (action === 'OBTENER_PDF_B64') {
+      result = obtenerPdfB64_(body.fileId);
+    } else if (action === 'GUARDAR_PDF_FIRMADO_PERSONAL') {
+      result = guardarPdfFirmadoPersonal_(body);
+    } else if (action === 'GENERAR_CONTRATO_AMPA') {
+      result = generarContratoAmpa_(body);
+    } else if (action === 'SUBIR_CNDS') {
+      result = subirCNDS_(body);
+    } else if (action === 'SUBIR_NOMINA_PDF') {
+      result = subirNominaPdf_(body);
+    } else if (action === 'ENVIAR_AVISOS_NOMINAS') {
+      result = enviarAvisosNominas_(body);
+    } else if (action === 'VERIFICAR_CLIENTE_RESERVA') {
+      result = verificarClienteReserva_(body);
+    } else if (action === 'CREAR_RESERVA_PUBLICA') {
+      result = crearReservaPublica_(body);
+    } else if (action === 'CANCELAR_RESERVA_PUBLICA') {
+      result = cancelarReservaPublica_(body);
+    } else if (action === 'GET_RESERVA_TOKEN') {
+      result = getReservaPorToken_(body);
+    } else if (action === 'GET_SLOTS_EXTERNOS') {
+      result = getSlotsExternos_(body);
+    } else if (action === 'CREAR_RESERVA_PENDIENTE') {
+      result = crearReservaPendiente_(body);
+    } else if (action === 'CONFIRMAR_PAGO_RESERVA') {
+      result = confirmarPagoReserva_(body);
+    } else if (action === 'FIRMAR_PROTOCOLO') {
+      result = firmarProtocolo_(body);
+    } else if (action === 'ENVIAR_AVISO_RESERVA_ADMIN') {
+      result = enviarAvisoReservaAdmin_(body);
+    } else if (action === 'STRIPE_WEBHOOK') {
+      var whSecret = e && e.parameter && e.parameter.secret;
+      var props    = PropertiesService.getScriptProperties();
+      var stored   = props.getProperty('STRIPE_WEBHOOK_SECRET');
+      if (!stored || whSecret !== stored) {
+        result = { ok: false, error: 'unauthorized' };
+      } else {
+        result = stripeWebhook_(body);
+      }
+    } else if (action === 'ENVIAR_CONFIRMACION_CAMPUS') {
+      result = enviarConfirmacionCampusNavidad_(body);
     } else {
       result = { ok: false, error: 'Accion desconocida: ' + action };
     }
@@ -154,7 +209,79 @@ function getAllData() {
     bancoHistorico:          sheetToJSON(book, 'BANCO_HISTORICO'),
     pagadoresExternos:       sheetToJSON(book, 'PAGADORES_EXTERNOS'),
     firmasProtocolo:         sheetToJSON(book, 'FIRMAS_PROTOCOLO'),
+    serviciosReservas:       sheetToJSON(book, 'SERVICIOS_RESERVAS'),
+    reservas:                sheetToJSON(book, 'RESERVAS'),
+    abonados:                sheetToJSON(book, 'ABONADOS'),
   };
+}
+
+// Ejecutar UNA VEZ desde el editor GAS para convertir campos de dinero de texto a número.
+// SEGURO: solo procesa celdas cuyo valor es un string puro (typeof === 'string').
+// Números ya almacenados como número y fechas (Date objects) se dejan intactos.
+function migrarImportesANumero() {
+  var book = ss_();
+  var CONFIG = [
+    { sheet: 'PAGOS',         cols: ['IMPORTE','DESC_EUR','TOTAL_ESPERADO','TOTAL_RECIBIDO'] },
+    { sheet: 'INSCRIPCIONES', cols: ['PRECIO_ACORDADO','DESCUENTO'] },
+    { sheet: 'ACTIVIDADES',   cols: ['PRECIO'] },
+    { sheet: 'FACTURAS',      cols: ['BASE_IMPONIBLE','DESCUENTO','TOTAL'] },
+  ];
+  var totalFixed = 0;
+  CONFIG.forEach(function(cfg) {
+    var sheet = book.getSheetByName(cfg.sheet);
+    if (!sheet) return;
+    var lastRow = sheet.getLastRow();
+    var lastCol = sheet.getLastColumn();
+    if (lastRow < 2) return;
+    var headers = sheet.getRange(1,1,1,lastCol).getValues()[0].map(function(h){ return String(h).trim(); });
+    var colIdxs = [];
+    cfg.cols.forEach(function(col){ var idx=headers.indexOf(col); if(idx>=0) colIdxs.push(idx); });
+    if (!colIdxs.length) return;
+    var data = sheet.getRange(2,1,lastRow-1,lastCol).getValues();
+    data.forEach(function(row, ri) {
+      colIdxs.forEach(function(ci) {
+        var v = row[ci];
+        if (typeof v !== 'string' || v.trim() === '') return; // solo strings, nunca fechas ni números
+        var n = parseFloat(v.replace(',','.'));
+        if (isNaN(n) || !isFinite(n)) return;
+        sheet.getRange(ri+2, ci+1).setValue(n);
+        totalFixed++;
+      });
+    });
+    Logger.log('Procesada: ' + cfg.sheet);
+  });
+  Logger.log('Total celdas convertidas: ' + totalFixed);
+}
+
+// Ejecutar UNA VEZ desde el editor GAS para migrar columnas HORA a texto plano
+function migrarHorasATexto() {
+  var book = ss_();
+  var sheets = ['SESIONES', 'ACTIVIDADES', 'REGISTRO_HORARIO'];
+  sheets.forEach(function(sName) {
+    var sheet = book.getSheetByName(sName);
+    if (!sheet) return;
+    var lastRow = sheet.getLastRow();
+    var lastCol = sheet.getLastColumn();
+    if (lastRow < 2) return;
+    var headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+    var horaIdxs = [];
+    headers.forEach(function(h, i) { if (String(h).indexOf('HORA') !== -1) horaIdxs.push(i); });
+    if (!horaIdxs.length) return;
+    var data = sheet.getRange(2, 1, lastRow - 1, lastCol).getValues();
+    data.forEach(function(row, ri) {
+      horaIdxs.forEach(function(ci) {
+        var v = row[ci];
+        if (v instanceof Date) {
+          var formatted = Utilities.formatDate(v, 'Atlantic/Canary', 'HH:mm');
+          var cell = sheet.getRange(ri + 2, ci + 1);
+          cell.setNumberFormat('@STRING@');
+          cell.setValue(formatted);
+        }
+      });
+    });
+    Logger.log('Migrado: ' + sName);
+  });
+  Logger.log('Migración completada');
 }
 
 // Convierte una hoja en array de objetos ([] si no existe)
@@ -169,13 +296,18 @@ function sheetToJSON(book, sheetName) {
   var lastCol = sheet.getLastColumn();
   if (lastRow < 2 || lastCol < 1) return [];
 
-  var data    = sheet.getRange(1, 1, lastRow, lastCol).getValues();
-  var headers = data[0].map(function(h) { return String(h).trim(); });
-  var rows    = [];
+  var range        = sheet.getRange(1, 1, lastRow, lastCol);
+  var data         = range.getValues();
+  var displayData  = range.getDisplayValues();
+  var headers      = data[0].map(function(h) { return String(h).trim(); });
+  // Columnas que deben leerse siempre como texto (listas de IDs separadas por coma/punto y coma)
+  var TEXT_COLS    = { 'ALUMNOS_PRESENTES': true, 'ID_MONITOR': true };
+  var rows         = [];
 
   for (var i = 1; i < data.length; i++) {
-    var row     = data[i];
-    var isEmpty = row.every(function(c) { return c === '' || c === null || c === undefined; });
+    var row        = data[i];
+    var displayRow = displayData[i];
+    var isEmpty    = row.every(function(c) { return c === '' || c === null || c === undefined; });
     if (isEmpty) continue;
 
     var obj = {};
@@ -183,14 +315,16 @@ function sheetToJSON(book, sheetName) {
       var v = row[j];
       if (v instanceof Date) {
         if (h.indexOf('HORA') !== -1) {
-          obj[h] = Utilities.formatDate(v, Session.getScriptTimeZone(), 'HH:mm');
+          // Usar 'Atlantic/Canary' para evitar offset con 'Europe/Madrid' (Islas Canarias UTC+0/+1)
+          obj[h] = Utilities.formatDate(v, 'Atlantic/Canary', 'HH:mm');
         } else {
           obj[h] = Utilities.formatDate(v, Session.getScriptTimeZone(), 'yyyy-MM-dd');
         }
+      } else if (TEXT_COLS[h]) {
+        // Leer valor mostrado: locale español convierte "47,12" en número 47.12;
+        // getDisplayValues() devuelve "47,12" respetando el formato regional
+        obj[h] = displayRow[j] || '';
       } else {
-        if (typeof v === 'string' && NUMERIC_COLS_RE_.test(h) && /^-?\d+,\d+$/.test(v)) {
-          v = parseFloat(v.replace(',', '.'));
-        }
         obj[h] = (v !== null && v !== undefined) ? v : '';
       }
     });
@@ -253,6 +387,9 @@ function appendRow(sheetName, rowObj) {
     var newRow = headers.map(function(h) {
       var v = (rowObj[h] !== undefined && rowObj[h] !== null) ? rowObj[h] : '';
       if (h.indexOf('HORA') !== -1 && v !== '') return String(v);
+      if (/^(IMPORTE|PRECIO|TOTAL_ESPERADO|TOTAL_RECIBIDO|DESC_EUR|DESCUENTO|CUOTA|PRECIO_ACORDADO)$/.test(h) && v !== '') {
+        var n = parseFloat(v); if (!isNaN(n)) return n;
+      }
       return v;
     });
 
@@ -265,6 +402,7 @@ function appendRow(sheetName, rowObj) {
       }
     });
     sheet.appendRow(newRow);
+
     return { ok: true, id: rowObj[idCol] || '' };
 
   } catch (err) {
@@ -320,6 +458,9 @@ function appendBatch(sheetName, rows) {
       var newRow = headers.map(function(h) {
         var v = (rowObj[h] !== undefined && rowObj[h] !== null) ? rowObj[h] : '';
         if (h.indexOf('HORA') !== -1 && v !== '') return String(v);
+        if (/^(IMPORTE|PRECIO|TOTAL_ESPERADO|TOTAL_RECIBIDO|DESC_EUR|DESCUENTO|CUOTA|PRECIO_ACORDADO)$/.test(h) && v !== '') {
+          var n = parseFloat(v); if (!isNaN(n)) return n;
+        }
         return v;
       });
       matrix.push(newRow);
@@ -373,6 +514,9 @@ function updateRow(sheetName, id, rowObj) {
         var updatedRow = headers.map(function(h, j) {
           if (rowObj[h] !== undefined) {
             if (h.indexOf('HORA') !== -1 && rowObj[h] !== '') return String(rowObj[h]);
+            if (/^(IMPORTE|PRECIO|TOTAL_ESPERADO|TOTAL_RECIBIDO|DESC_EUR|DESCUENTO|CUOTA|PRECIO_ACORDADO)$/.test(h) && rowObj[h] !== '') {
+              var n = parseFloat(rowObj[h]); if (!isNaN(n)) return n;
+            }
             return rowObj[h];
           }
           return data[i][j];
@@ -384,6 +528,7 @@ function updateRow(sheetName, id, rowObj) {
           }
         });
         sheet.getRange(i + 1, 1, 1, headers.length).setValues([updatedRow]);
+
         return { ok: true, id: id };
       }
     }
@@ -512,47 +657,59 @@ function nuevaPreinscripcion(data) {
   // Acepta claves en mayusculas (manual/API) y minusculas (formulario web)
   var d = data;
   var nombreNormRaw = d.NOMBRE_ALUMNO   || d.nombre_alumno   || '';
-  var emailRaw      = d.EMAIL_TUTOR     || d.email_tutor1    || d.email_tutor    || '';
+  var emailRaw      = d.EMAIL_TUTOR1    || d.email_tutor1    || d.EMAIL_TUTOR || d.email_tutor || '';
   var nombreNorm    = stripAccents_(nombreNormRaw);
   var emailNorm     = String(emailRaw).toLowerCase().trim();
 
+  var actividadInteres = d.ACTIVIDADES || d.actividades ||
+    d.ACTIVIDAD_INTERES || d.actividad_interes ||
+    (Array.isArray(d.actividades) ? d.actividades.join(', ') : '');
+
+  // Dedup: mismo alumno + mismo email (la hoja no tiene columna LINEA)
   var existing = sheetToJSON(book, 'PREINSCRIPCIONES');
   var dup = existing.some(function(r) {
     if (String(r.ESTADO || '').toUpperCase() === 'RECHAZADA') return false;
-    var mismoNombre = nombreNorm && stripAccents_(r.NOMBRE_ALUMNO) === nombreNorm;
-    var mismoEmail  = emailNorm  && String(r.EMAIL_TUTOR || '').toLowerCase() === emailNorm;
+    var mismoNombre = nombreNorm && stripAccents_(r.NOMBRE_ALUMNO || '') === nombreNorm;
+    var mismoEmail  = emailNorm  && String(r.EMAIL_TUTOR1 || r.EMAIL_TUTOR || '').toLowerCase() === emailNorm;
     return mismoNombre && mismoEmail;
   });
 
-  if (dup) return { ok: false, error: 'Ya existe una preinscripcion para este alumno.' };
+  if (dup) return { ok: false, duplicate: true };
 
   var id = nextId_(sheet, 'PREINSCRIPCIONES', headers);
 
-  var actividadInteres = d.ACTIVIDAD_INTERES || d.actividad_interes ||
-    (Array.isArray(d.actividades) ? d.actividades.join(', ') : (d.actividades || ''));
-
+  // Las claves coinciden exactamente con los encabezados de la hoja PREINSCRIPCIONES
   var rowObj = {
-    ID:               id,
-    FECHA_SOLICITUD:  Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd'),
-    NOMBRE_ALUMNO:    String(nombreNormRaw).toUpperCase().trim(),
-    APELLIDOS_ALUMNO: String(d.APELLIDOS_ALUMNO || d.apellidos_alumno || '').toUpperCase().trim(),
-    FECHA_NAC:        d.FECHA_NAC   || d.fecha_nac   || '',
-    CURSO_ALUMNO:     d.CURSO_ALUMNO|| d.curso_alumno|| '',
-    CENTRO:           d.CENTRO      || d.centro      || 'ESCALERITAS',
-    NOMBRE_TUTOR:     String(d.NOMBRE_TUTOR    || d.nombre_tutor1    || d.nombre_tutor    || '').toUpperCase().trim(),
-    APELLIDOS_TUTOR:  String(d.APELLIDOS_TUTOR || d.apellidos_tutor1 || d.apellidos_tutor || '').toUpperCase().trim(),
-    RELACION_TUTOR:   d.RELACION_TUTOR || d.relacion_tutor1 || '',
-    NIF_TUTOR:        d.NIF_TUTOR      || d.nif_tutor1      || '',
-    EMAIL_TUTOR:      emailNorm,
-    'TELÉFONO_TUTOR': d.TELEFONO_TUTOR || d['TELÉFONO_TUTOR'] || d.telefono_tutor1 || '',
-    ACTIVIDAD_INTERES:actividadInteres,
-    DIAS_DISPONIBLES: d.DIAS_DISPONIBLES || d.dias_disponibles || '',
-    LINEA:            d.LINEA || (stripAccents_(actividadInteres).indexOf('FUTBOL') !== -1 ? 'FUTBOL' : 'EXTRAESCOLARES'),
-    AUTORIZA_IMAGEN:  d.AUTORIZA_IMAGEN || d.autoriza_imagen || 'NO',
-    SALUD:            d.SALUD || d.salud || '',
-    ESTADO:           'RECIBIDA',
-    NOTAS:            d.NOTAS || d.observaciones || d.notas || '',
-    CANAL:            d.CANAL || (d.nombre_alumno ? 'WEB' : 'MANUAL'),
+    ID_PREINSCRIPCION: id,
+    FECHA:             Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd'),
+    ESTADO:            'RECIBIDA',
+    CURSO_ACADEMICO:   d.CURSO_ACADEMICO  || d.curso_academico  || '',
+    CENTRO:            d.CENTRO           || d.centro           || 'ESCALERITAS',
+    NOMBRE_ALUMNO:     String(nombreNormRaw).toUpperCase().trim(),
+    APELLIDOS_ALUMNO:  String(d.APELLIDOS_ALUMNO || d.apellidos_alumno || '').toUpperCase().trim(),
+    FECHA_NAC:         d.FECHA_NAC        || d.fecha_nac        || '',
+    CURSO_ALUMNO:      d.CURSO_ALUMNO     || d.curso_alumno     || '',
+    SALUD:             d.SALUD            || d.salud            || '',
+    OBSERVACIONES:     d.OBSERVACIONES    || d.observaciones    || d.NOTAS || d.notas || '',
+    NOMBRE_TUTOR1:     String(d.NOMBRE_TUTOR1    || d.nombre_tutor1    || d.NOMBRE_TUTOR    || d.nombre_tutor    || '').toUpperCase().trim(),
+    APELLIDOS_TUTOR1:  String(d.APELLIDOS_TUTOR1 || d.apellidos_tutor1 || d.APELLIDOS_TUTOR || d.apellidos_tutor || '').toUpperCase().trim(),
+    RELACION_TUTOR1:   d.RELACION_TUTOR1  || d.relacion_tutor1  || d.RELACION_TUTOR || d.relacion_tutor || '',
+    NIF_TUTOR1:        d.NIF_TUTOR1       || d.nif_tutor1       || d.NIF_TUTOR || d.nif_tutor || '',
+    TELEFONO_TUTOR1:   d.TELEFONO_TUTOR1  || d.telefono_tutor1  || d.TELEFONO_TUTOR || d['TELÉFONO_TUTOR'] || '',
+    EMAIL_TUTOR1:      emailNorm,
+    NOMBRE_TUTOR2:     String(d.NOMBRE_TUTOR2    || d.nombre_tutor2    || '').toUpperCase().trim(),
+    APELLIDOS_TUTOR2:  String(d.APELLIDOS_TUTOR2 || d.apellidos_tutor2 || '').toUpperCase().trim(),
+    RELACION_TUTOR2:   d.RELACION_TUTOR2  || d.relacion_tutor2  || '',
+    NIF_TUTOR2:        d.NIF_TUTOR2       || d.nif_tutor2       || '',
+    TELEFONO_TUTOR2:   d.TELEFONO_TUTOR2  || d.telefono_tutor2  || '',
+    EMAIL_TUTOR2:      String(d.EMAIL_TUTOR2 || d.email_tutor2 || '').toLowerCase().trim(),
+    AUTORIZA_IMAGEN:   d.AUTORIZA_IMAGEN  || d.autoriza_imagen  || 'NO',
+    ACEPTA_DATOS:      d.ACEPTA_DATOS     || d.acepta_datos     || '',
+    ACEPTA_DATOS_SALUD:d.ACEPTA_DATOS_SALUD || d.acepta_datos_salud || '',
+    SOCIO_AMPA:        d.SOCIO_AMPA       || d.socio_ampa       || '',
+    IBAN:              d.IBAN             || d.iban             || '',
+    ACTIVIDADES:       actividadInteres,
+    DIAS_DISPONIBLES:  d.DIAS_DISPONIBLES || d.dias_disponibles || '',
   };
 
   var newRow = headers.map(function(h) {
@@ -758,11 +915,19 @@ function generarPDFFirmado_(firmaId) {
   if (!firma) return { ok: false, error: 'Firma no encontrada: ' + firmaId };
 
   var nombre    = firma.NOMBRE    || '';
-  var fecha     = firma.FECHA     || '';
+  var fechaRaw  = firma.FECHA     || '';
   var hora      = firma.HORA      || '';
   var tituloDoc = firma.TITULO_DOC || '';
   var docId     = firma.DOC_ID    || '';
   var rawB64    = String(firma.FIRMA_IMG || '').replace(/^data:image\/[a-z]+;base64,/, '');
+
+  // Normalizar fecha a DD/MM/YYYY para mostrar en el PDF
+  // Acepta ISO (2026-10-09), DD/MM/YYYY (09/10/2026) y DD/MM/YY (09/10/26)
+  var fecha = fechaRaw;
+  var isoMatch = fechaRaw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (isoMatch) {
+    fecha = isoMatch[3] + '/' + isoMatch[2] + '/' + isoMatch[1];
+  }
 
   if (!rawB64) return { ok: false, error: 'Imagen de firma no encontrada' };
 
@@ -783,7 +948,7 @@ function generarPDFFirmado_(firmaId) {
     if (driveFileId) {
       // Copiar el Google Doc original e inyectar la firma
       var copia = DriveApp.getFileById(driveFileId).makeCopy(
-        'Firmado_' + nombre.replace(/\s+/g,'_') + '_' + fecha.replace(/\//g,'-')
+        'Firmado_' + nombre.replace(/\s+/g,'_') + '_' + fechaRaw.replace(/\//g,'-')
       );
       newDoc = DocumentApp.openById(copia.getId());
       var body = newDoc.getBody();
@@ -829,10 +994,10 @@ function generarPDFFirmado_(firmaId) {
 
         } else if (parentType === DocumentApp.ElementType.PARAGRAPH) {
           // Placeholder en párrafo libre del body
+          // No se puede usar removeChild si es el último párrafo — reemplazar texto en su lugar
           var idx = body.getChildIndex(parent);
-          body.removeChild(parent);
-          var pFirma = body.insertParagraph(idx, 'Firmado digitalmente por: ' + nombre);
-          pFirma.setSpacingBefore(6);
+          parent.replaceText('\\{\\{FIRMA_TRABAJADOR\\}\\}', 'Firmado digitalmente por: ' + nombre);
+          parent.setSpacingBefore(6);
           body.insertParagraph(idx + 1, 'Fecha: ' + fecha + '  ·  Hora: ' + hora);
           body.insertParagraph(idx + 2, '').appendInlineImage(imgBlob).setWidth(190).setHeight(65);
         }
@@ -917,6 +1082,280 @@ function _carpetaFirmados_() {
 }
 
 // ===========================================================================
+//  ASESORÍA — LISTADO DE PDFs Y PREPARACIÓN DE CARPETA DRIVE
+// ===========================================================================
+var DRIVE_FAC_EMITIDAS_  = '1PqKU6DfAElQigDPDkBLnuNEklSZplRBn'; // carpeta FACTURAS
+var DRIVE_FAC_RECIBIDAS_ = '1i09bvwehgbDlaywAu1ED_M0J-V_j3Oqv'; // carpeta PROOVEDORES FACTURAS
+var OLD_SS_ID_           = '1nx1wbPyUKDvjsvGUSKaDjClF526S46WDGfyZXkLc4Hc'; // app anterior
+var DRIVE_SM_ROOT_       = '1cnL0es8vW8wpb-Dcv0BrYyc5FkkgQCH7'; // carpeta SM ACADEMIA
+
+function getFacturasDrive_() {
+  try {
+    var folder = DriveApp.getFolderById(DRIVE_FAC_EMITIDAS_);
+    var files  = folder.getFiles();
+    var list   = [];
+    while (files.hasNext()) {
+      var f = files.next();
+      list.push({
+        id:     f.getId(),
+        nombre: f.getName(),
+        fecha:  Utilities.formatDate(f.getDateCreated(), Session.getScriptTimeZone(), 'yyyy-MM-dd'),
+        url:    f.getUrl(),
+        bytes:  f.getSize()
+      });
+    }
+    list.sort(function(a,b){ return a.nombre.localeCompare(b.nombre,'es'); });
+    return { ok: true, files: list };
+  } catch(e) {
+    return { ok: false, error: e.toString() };
+  }
+}
+
+function prepararAsesoriaEnDrive_(anyo) {
+  anyo = parseInt(anyo) || 2026;
+  try {
+    var raiz   = DriveApp.getFolderById(DRIVE_SM_ROOT_);
+    var nombre = 'Asesoría ' + anyo + ' · SM Academia';
+    var dest   = _goc_(raiz, nombre);
+
+    // ── Ingresos ──
+    var ingF  = _goc_(dest, '📥 INGRESOS – Facturas emitidas');
+    var tiFs  = [
+      _goc_(ingF, 'T1 · Enero–Marzo'),
+      _goc_(ingF, 'T2 · Abril–Junio'),
+      _goc_(ingF, 'T3 · Julio–Septiembre'),
+      _goc_(ingF, 'T4 · Octubre–Diciembre'),
+    ];
+    var facF     = DriveApp.getFolderById(DRIVE_FAC_EMITIDAS_);
+    var fFiles   = facF.getFiles();
+    var nIng = 0, nDupes = 0;
+    var vistos = {};
+    while (fFiles.hasNext()) {
+      var ff      = fFiles.next();
+      var created = ff.getDateCreated();
+      if (created.getFullYear() !== anyo) continue;
+      var n = ff.getName();
+      if (vistos[n]) { nDupes++; continue; }
+      vistos[n] = true;
+      var mes = created.getMonth() + 1;
+      var ti  = Math.min(3, Math.floor((mes - 1) / 3));
+      ff.makeCopy(n, tiFs[ti]);
+      nIng++;
+    }
+
+    // ── Gastos ──
+    var gasF   = _goc_(dest, '📤 GASTOS – Facturas recibidas');
+    var provF  = DriveApp.getFolderById(DRIVE_FAC_RECIBIDAS_);
+    var provIt = provF.getFolders();
+    var nGas   = 0;
+    while (provIt.hasNext()) {
+      var pf    = provIt.next();
+      var dest2 = _goc_(gasF, pf.getName());
+      var pFils = pf.getFiles();
+      while (pFils.hasNext()) {
+        var pf2 = pFils.next();
+        if (pf2.getDateCreated().getFullYear() !== anyo) continue;
+        pf2.makeCopy(pf2.getName(), dest2);
+        nGas++;
+      }
+    }
+
+    return {
+      ok:             true,
+      url:            dest.getUrl(),
+      nombre:         nombre,
+      ingresosCopiadas: nIng,
+      gastosCopiadas:   nGas,
+      duplicadosSaltados: nDupes
+    };
+  } catch(e) {
+    return { ok: false, error: e.toString() };
+  }
+}
+
+function _goc_(parent, name) {
+  var it = parent.getFoldersByName(name);
+  return it.hasNext() ? it.next() : parent.createFolder(name);
+}
+
+// ---------------------------------------------------------------------------
+//  Metadatos de PDFs de Drive + detección de ya importados
+// ---------------------------------------------------------------------------
+function getDriveFacturasMetadata_() {
+  try {
+    var folder = DriveApp.getFolderById(DRIVE_FAC_EMITIDAS_);
+    var files  = folder.getFiles();
+
+    // Números ya en la hoja FACTURAS (serie ANT = importadas antes)
+    var sheet    = ss_().getSheetByName('FACTURAS');
+    var yaEnDB   = {};
+    if (sheet && sheet.getLastRow() > 1) {
+      var vals = sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getValues();
+      var hdrs = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+      var iSerie = hdrs.indexOf('SERIE');
+      var iNum   = hdrs.indexOf('NUMERO');
+      if (iSerie >= 0 && iNum >= 0) {
+        vals.forEach(function(r) {
+          if (String(r[iSerie]).toUpperCase() === 'ANT') {
+            yaEnDB[parseInt(r[iNum]) || 0] = true;
+          }
+        });
+      }
+    }
+
+    var list = [];
+    while (files.hasNext()) {
+      var f = files.next();
+      if (f.getMimeType() !== 'application/pdf') continue;
+      var nombre = f.getName();
+
+      // Extraer número: "Factura_NNN_NOMBRE.pdf" ó "Factura NNN.pdf" ó "Factura NNN NOMBRE.pdf"
+      var mNum = nombre.match(/Factura[_ ](\d+)/i);
+      if (!mNum) continue;
+      var num = parseInt(mNum[1]);
+      if (!num) continue;
+
+      // Extraer cliente: texto después del número, sin extensión
+      var mCli = nombre.match(/Factura[_ ]\d+[_ ](.+?)\.pdf$/i);
+      var cliente = mCli ? mCli[1].replace(/_/g, ' ').trim() : '';
+
+      var fechaCreada = f.getDateCreated();
+      list.push({
+        id:         f.getId(),
+        nombre:     nombre,
+        numero:     num,
+        cliente:    cliente,
+        fecha:      Utilities.formatDate(fechaCreada, Session.getScriptTimeZone(), 'yyyy-MM-dd'),
+        url:        f.getUrl(),
+        yaImportada: yaEnDB[num] === true
+      });
+    }
+
+    list.sort(function(a, b) { return a.numero - b.numero; });
+    return { ok: true, files: list };
+  } catch(e) {
+    return { ok: false, error: e.toString() };
+  }
+}
+
+// ---------------------------------------------------------------------------
+//  Lectura del spreadsheet antiguo para cruzar importes
+// ---------------------------------------------------------------------------
+function getOldDBFacturas_() {
+  try {
+    var ss     = SpreadsheetApp.openById(OLD_SS_ID_);
+    var sheets = ss.getSheets();
+    var hojas  = sheets.map(function(s) { return s.getName(); });
+    var result = [];
+
+    sheets.forEach(function(sheet) {
+      if (sheet.getLastRow() < 2) return;
+      var vals = sheet.getRange(1, 1, sheet.getLastRow(), sheet.getLastColumn()).getValues();
+      var hdrs = vals[0].map(function(h) { return String(h || '').trim().toUpperCase(); });
+
+      // Detectar columnas relevantes
+      var colNum = -1, colTotal = -1, colCli = -1, colFecha = -1;
+      hdrs.forEach(function(h, i) {
+        if (colNum   < 0 && /N[ÚU]MERO|^NUM$|^N[º°]$|FACTURA/.test(h)) colNum   = i;
+        if (colTotal < 0 && /TOTAL|IMPORTE|PRECIO|CUOTA|COBRADO/.test(h) && !/DESC/.test(h)) colTotal = i;
+        if (colCli   < 0 && /CLIENTE|NOMBRE|ALUMNO|FAMILIA|TITULAR/.test(h)) colCli = i;
+        if (colFecha < 0 && /FECHA/.test(h)) colFecha = i;
+      });
+
+      if (colTotal < 0) return; // sin columna de importe → ignorar hoja
+
+      for (var i = 1; i < vals.length; i++) {
+        var row   = vals[i];
+        var total = parseFloat(String(row[colTotal]).replace(',', '.')) || 0;
+        if (!total) continue;
+
+        var num = null;
+        if (colNum >= 0) {
+          var raw = String(row[colNum] || '').replace(/[^\d]/g, '');
+          num = raw ? (parseInt(raw) || null) : null;
+        }
+        var fecha = '';
+        if (colFecha >= 0 && row[colFecha]) {
+          fecha = row[colFecha] instanceof Date
+            ? Utilities.formatDate(row[colFecha], Session.getScriptTimeZone(), 'yyyy-MM-dd')
+            : String(row[colFecha]).substring(0, 10);
+        }
+        result.push({
+          hoja:    sheet.getName(),
+          numero:  num,
+          cliente: colCli >= 0 ? String(row[colCli] || '').trim() : '',
+          fecha:   fecha,
+          total:   total
+        });
+      }
+    });
+
+    return { ok: true, registros: result, hojas: hojas };
+  } catch(e) {
+    return { ok: false, error: e.toString() };
+  }
+}
+
+// ---------------------------------------------------------------------------
+//  Importación masiva de facturas históricas (serie ANT)
+// ---------------------------------------------------------------------------
+function importarFacturasHistoricas_(filas) {
+  try {
+    var sheet = ss_().getSheetByName('FACTURAS');
+    if (!sheet) return { ok: false, error: 'Hoja FACTURAS no encontrada' };
+
+    var hdrs = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+    var count = 0;
+
+    filas.forEach(function(fila) {
+      var num     = parseInt(fila.numero) || 0;
+      var cliente = String(fila.cliente || '').trim();
+      var fecha   = String(fila.fecha   || '').trim();
+      var total   = parseFloat(fila.total) || 0;
+      var driveId = String(fila.driveId  || '').trim();
+      var urlDrv  = String(fila.url      || '').trim();
+      if (!num || !fecha) return;
+
+      var idFac = 'ANT-' + String(num).padStart(3, '0');
+
+      var row = {};
+      row['ID_FACTURA']     = idFac;
+      row['FECHA_EXP']      = fecha;
+      row['SERIE']          = 'ANT';
+      row['NUMERO']         = num;
+      row['TOTAL']          = total;
+      row['BASE_IMPONIBLE'] = total;
+      row['CLIENTE_NOMBRE'] = cliente;
+      row['CONCEPTO']       = 'Servicio academia (histórico)';
+      row['ESTADO_AEAT']    = 'COBRADA';
+      row['TIPO_FACTURA']   = 'ORIGINAL';
+      row['TIPO_IMPUESTO']  = 'EXENTO';
+      row['CUOTA_IMPUESTO'] = 0;
+      row['NOMBRE_EMISOR']  = 'SM ACADEMIA';
+      row['NIF_EMISOR']     = '';
+      row['HASH_ANTERIOR']  = '';
+      row['HASH_ACTUAL']    = '';
+      row['URL_PDF_DRIVE']  = urlDrv;
+
+      // Construir fila en el orden de cabeceras existentes
+      var newRow = hdrs.map(function(h) {
+        return row[h] !== undefined ? row[h] : '';
+      });
+      // Si URL_PDF_DRIVE no existe en cabeceras, añadir columna
+      if (hdrs.indexOf('URL_PDF_DRIVE') === -1 && urlDrv) {
+        newRow.push(urlDrv);
+      }
+      sheet.appendRow(newRow);
+      count++;
+    });
+
+    return { ok: true, count: count };
+  } catch(e) {
+    return { ok: false, error: e.toString() };
+  }
+}
+
+// ===========================================================================
 //  ENVÍO DE DOCUMENTACIÓN A ASESORÍA
 // ===========================================================================
 function enviarDocsAsesoria_() {
@@ -957,4 +1396,1041 @@ function enviarDocsAsesoria_() {
   });
 
   return { ok: true, enviados: attachments.length };
+}
+
+// ===========================================================================
+//  PDF personal: obtener bytes y guardar firmado
+// ===========================================================================
+function obtenerPdfB64_(fileId) {
+  try {
+    var file  = DriveApp.getFileById(fileId);
+    var bytes = file.getBlob().getBytes();
+    return { ok: true, b64: Utilities.base64Encode(bytes), nombre: file.getName() };
+  } catch(e) {
+    return { ok: false, error: e.toString() };
+  }
+}
+
+function guardarPdfFirmadoPersonal_(body) {
+  try {
+    var bytes  = Utilities.base64Decode(body.pdfB64);
+    var nombre = String(body.nombre || 'documento_firmado').replace(/\.pdf$/i,'') + '_FIRMADO.pdf';
+    var blob   = Utilities.newBlob(bytes, 'application/pdf', nombre);
+    var folder = _carpetaFirmados_();
+    var file   = folder.createFile(blob);
+    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    return { ok: true, url: file.getUrl(), fileId: file.getId(), nombre: nombre };
+  } catch(e) {
+    return { ok: false, error: e.toString() };
+  }
+}
+
+function generarContratoAmpa_(body) {
+  try {
+    var templateDocId = String(body.templateDocId || '').trim();
+    var nombre        = String(body.nombre        || '').trim();
+    var titulo        = String(body.titulo        || 'Contrato AMPA');
+
+    if (!templateDocId) return { ok: false, error: 'Falta templateDocId' };
+    if (!nombre)        return { ok: false, error: 'Falta el nombre del responsable' };
+
+    var templateFile = DriveApp.getFileById(templateDocId);
+    var copy         = templateFile.makeCopy(titulo + ' - ' + nombre);
+
+    var doc = DocumentApp.openById(copy.getId());
+    doc.getBody().replaceText('\\{\\{NOMBRE_RESPONSABLE\\}\\}', nombre);
+    doc.saveAndClose();
+
+    var pdfBlob = copy.getAs('application/pdf').setName(titulo + '.pdf');
+
+    function getOrCreate(parent, folderName) {
+      var it = parent.getFoldersByName(folderName);
+      return it.hasNext() ? it.next() : parent.createFolder(folderName);
+    }
+    var fRoot   = getOrCreate(DriveApp.getRootFolder(), 'SM Academia');
+    var fAmpa   = getOrCreate(fRoot, 'Contratos AMPA');
+    var pdfFile = fAmpa.createFile(pdfBlob);
+    pdfFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+
+    copy.setTrashed(true);
+
+    return { ok: true, fileId: pdfFile.getId(), nombre: nombre };
+  } catch(e) {
+    return { ok: false, error: e.message };
+  }
+}
+
+function subirCNDS_(body) {
+  try {
+    var pdfB64    = body.pdfB64;
+    var nombre    = String(body.nombre || 'CNDS.pdf');
+    var monitorId = String(body.monitorId || '');
+
+    if (!pdfB64)    return { ok: false, error: 'Falta el contenido del PDF' };
+    if (!monitorId) return { ok: false, error: 'Falta el ID del monitor' };
+
+    var book     = ss_();
+    var personal = sheetToJSON(book, 'PERSONAL');
+    var monitor  = personal.find(function(p) { return String(p.ID_MONITOR) === monitorId; });
+    if (!monitor) return { ok: false, error: 'Monitor no encontrado (ID: ' + monitorId + ')' };
+
+    var nombreCompleto = [monitor.NOMBRE, monitor.APELLIDOS].filter(Boolean).join(' ').trim();
+
+    function getOrCreate(parent, folderName) {
+      var it = parent.getFoldersByName(folderName);
+      return it.hasNext() ? it.next() : parent.createFolder(folderName);
+    }
+    var fSMAcademia = getOrCreate(DriveApp.getRootFolder(), 'SM Academia');
+    var fExtra      = getOrCreate(fSMAcademia,  'SM Extraescolares');
+    var fContratos  = getOrCreate(fExtra,        'Contratos');
+    var fMonitor    = getOrCreate(fContratos,    nombreCompleto);
+
+    var bytes  = Utilities.base64Decode(pdfB64);
+    var blob   = Utilities.newBlob(bytes, 'application/pdf', nombre);
+    var file   = fMonitor.createFile(blob);
+    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+
+    var url    = file.getUrl();
+    var titulo = nombre.replace(/\.pdf$/i, '').replace(/_/g, ' ');
+
+    var oldDocs = String(monitor.DOCS_DRIVE || '').trim();
+    var newDocs = oldDocs ? oldDocs + ';;' + titulo + '|' + url : titulo + '|' + url;
+
+    updateRow('PERSONAL', monitorId, { DOCS_DRIVE: newDocs });
+
+    return { ok: true, url: url, fileId: file.getId(), nombre: nombre, titulo: titulo };
+  } catch(e) {
+    return { ok: false, error: e.toString() };
+  }
+}
+
+// ===========================================================================
+//  NÓMINAS — PROXY DE DESCARGA Y SUBIDA DE PDF
+// ===========================================================================
+function getNominaPdf_(fileId) {
+  if (!fileId) return { ok: false, error: 'fileId requerido' };
+  try {
+    var file = DriveApp.getFileById(fileId);
+    var blob = file.getBlob();
+    return {
+      ok:       true,
+      nombre:   file.getName(),
+      mimeType: blob.getContentType() || 'application/pdf',
+      data:     Utilities.base64Encode(blob.getBytes())
+    };
+  } catch(e) {
+    return { ok: false, error: 'Archivo no accesible: ' + e.message };
+  }
+}
+
+function subirNominaPdf_(body) {
+  var base64     = body.base64;
+  var fileName   = body.fileName   || 'nomina.pdf';
+  if (!base64) return { ok: false, error: 'base64 requerido' };
+  try {
+    var bytes  = Utilities.base64Decode(base64);
+    var blob   = Utilities.newBlob(bytes, MimeType.PDF, fileName);
+    var folder = _carpetaNominas_();
+    var file   = folder.createFile(blob);
+    return { ok: true, fileId: file.getId(), url: file.getUrl() };
+  } catch(e) {
+    return { ok: false, error: e.message };
+  }
+}
+
+function _carpetaNominas_() {
+  var name = 'SM Academia — Nóminas';
+  var it   = DriveApp.getFoldersByName(name);
+  return it.hasNext() ? it.next() : DriveApp.createFolder(name);
+}
+
+// ---------------------------------------------------------------------------
+// Avisos de nóminas por email
+// ---------------------------------------------------------------------------
+function enviarAvisosNominas_(body) {
+  var avisos = body.avisos || [];
+  if (!avisos.length) return { ok: true, enviados: 0 };
+  var APP_URL = 'https://smacademia.github.io/smAPP360/';
+  var enviados = 0, errores = [];
+  for (var i = 0; i < avisos.length; i++) {
+    var a = avisos[i];
+    if (!a.email) continue;
+    try {
+      var nombre = a.nombre || 'Trabajadora';
+      var mes    = (a.mes || '').charAt(0).toUpperCase() + (a.mes || '').slice(1);
+      var anyo   = a.anyo || '';
+      var asunto = 'Nómina de ' + mes + ' ' + anyo + ' disponible — SM Academia';
+      var html   =
+        '<div style="font-family:sans-serif;max-width:520px;margin:0 auto">' +
+        '<p>Hola <strong>' + nombre + '</strong>,</p>' +
+        '<p>Ya está disponible tu nómina de <strong>' + mes + ' ' + anyo + '</strong>.</p>' +
+        '<p>Puedes consultarla y descargarla directamente desde la app:</p>' +
+        '<p><a href="' + APP_URL + '" style="display:inline-block;background:#22c55e;color:#fff;' +
+        'padding:11px 22px;border-radius:7px;text-decoration:none;font-weight:bold;font-size:15px">' +
+        'Abrir SM Academia 360</a></p>' +
+        '<p style="color:#999;font-size:12px;margin-top:28px">SM Academia · ' +
+        '<a href="' + APP_URL + '" style="color:#999">' + APP_URL + '</a></p>' +
+        '</div>';
+      MailApp.sendEmail({
+        to:       a.email,
+        subject:  asunto,
+        htmlBody: html,
+        name:     'SM Academia',
+        replyTo:  EMAIL_EMPRESA.director
+      });
+      enviados++;
+    } catch(e) {
+      errores.push(a.email + ': ' + e.message);
+    }
+  }
+  return { ok: true, enviados: enviados, errores: errores };
+}
+
+// ===========================================================================
+//  RESERVAS PÚBLICAS — reservar.html
+// ===========================================================================
+var RES_HORA_INI_   = '17:00';
+var RES_HORA_FIN_   = '18:30';
+var RES_MAX_PLAZAS_ = 8;
+var RES_APP_BASE_   = 'https://academiasmfutbol.github.io/sistema/';
+
+function esFutbol_(linea) {
+  return stripAccents_(String(linea || '')).toUpperCase().includes('FUTBOL');
+}
+
+function verificarClienteReserva_(data) {
+  var book         = ss_();
+  var alumnos      = sheetToJSON(book, 'ALUMNOS');
+  var clientes     = sheetToJSON(book, 'CLIENTES');
+  var inscripciones= sheetToJSON(book, 'INSCRIPCIONES');
+  var reservas     = sheetToJSON(book, 'RESERVAS') || [];
+
+  var nombreBusq = stripAccents_((data.nombre || '').trim());
+  var telBusq    = String(data.telefono || '').replace(/\D/g, '').slice(-9);
+  if (!nombreBusq || telBusq.length < 9)
+    return { ok: false, error: 'Introduce nombre completo y teléfono de 9 dígitos.' };
+
+  // Buscar alumno por nombre normalizado
+  var alumno = null;
+  for (var i = 0; i < alumnos.length; i++) {
+    var a = alumnos[i];
+    var n = stripAccents_((a.NOMBRE + ' ' + (a.APELLIDOS || '')).trim());
+    if (n === nombreBusq) { alumno = a; break; }
+  }
+  if (!alumno) return { ok: false, error: 'Jugador no encontrado en el sistema.' };
+  if (!stripAccents_(String(alumno.LINEA || '')).includes('FUTBOL'))
+    return { ok: false, error: 'El jugador no pertenece a la línea SM Fútbol.' };
+
+  // Buscar tutor y verificar teléfono
+  var cliente = null;
+  for (var j = 0; j < clientes.length; j++) {
+    if (String(clientes[j].ID_CLIENTE) === String(alumno.ID_CLIENTE)) { cliente = clientes[j]; break; }
+  }
+  if (!cliente) return { ok: false, error: 'Perfil del tutor no encontrado.' };
+
+  var telCliente = String(cliente['TELÉFONO'] || cliente.TELEFONO || '').replace(/\D/g, '').slice(-9);
+  if (telCliente !== telBusq) return { ok: false, error: 'El teléfono no coincide con el registrado.' };
+
+  // Inscripciones activas con días asignados
+  var insActivas = inscripciones.filter(function(i) {
+    return String(i.ID_ALUMNO) === String(alumno.ID_ALUMNO) &&
+           String(i.ESTADO || '').toUpperCase() === 'ACTIVA' &&
+           (i.DIAS_SEMANA || i.DIA_SEMANA);
+  });
+  if (!insActivas.length)
+    return { ok: false, error: 'No hay inscripciones activas con días asignados.' };
+
+  // Cuota mensual y uso actual
+  var now    = new Date();
+  var quota  = cuotaMensual_(insActivas, now.getFullYear(), now.getMonth());
+  var mesStr = Utilities.formatDate(new Date(now.getFullYear(), now.getMonth(), 1), 'Europe/Madrid', 'yyyy-MM');
+  var usadoMes = reservas.filter(function(r) {
+    return String(r.ID_ALUMNO) === String(alumno.ID_ALUMNO) &&
+           String(r.FECHA || '').startsWith(mesStr) &&
+           String(r.ESTADO || '').toUpperCase() !== 'CANCELADA';
+  }).length;
+
+  // Slots disponibles y reservas activas del cliente
+  var slots = slotsDisponibles_(inscripciones, reservas, alumno.ID_ALUMNO, now);
+  var hoy   = Utilities.formatDate(now, 'Europe/Madrid', 'yyyy-MM-dd');
+  var misRes = reservas.filter(function(r) {
+    return String(r.ID_ALUMNO) === String(alumno.ID_ALUMNO) &&
+           (r.FECHA || '') >= hoy &&
+           String(r.ESTADO || '').toUpperCase() !== 'CANCELADA';
+  }).sort(function(a, b) { return (a.FECHA || '') < (b.FECHA || '') ? -1 : 1; })
+    .map(function(r) {
+      return { id: r.ID_RESERVA, fecha: r.FECHA, fechaFmt: formatFechaEs_(r.FECHA || ''),
+               hora: RES_HORA_INI_ + '–' + RES_HORA_FIN_, estado: r.ESTADO || 'CONFIRMADA',
+               token: r.TOKEN_CANCEL || '' };
+    });
+
+  return { ok: true, idAlumno: String(alumno.ID_ALUMNO),
+           nombre: (alumno.NOMBRE + ' ' + (alumno.APELLIDOS || '')).trim(),
+           email: String(cliente.EMAIL || ''), telefono: telCliente,
+           quota: quota, usadoMes: usadoMes, slots: slots, misReservas: misRes };
+}
+
+function crearReservaPublica_(data) {
+  var book         = ss_();
+  var alumnos      = sheetToJSON(book, 'ALUMNOS');
+  var clientes     = sheetToJSON(book, 'CLIENTES');
+  var inscripciones= sheetToJSON(book, 'INSCRIPCIONES');
+  var reservas     = sheetToJSON(book, 'RESERVAS') || [];
+
+  var nombreBusq = stripAccents_((data.nombre || '').trim());
+  var telBusq    = String(data.telefono || '').replace(/\D/g, '').slice(-9);
+  var fecha      = String(data.fecha || '');
+  if (!nombreBusq || !telBusq || !/^\d{4}-\d{2}-\d{2}$/.test(fecha))
+    return { ok: false, error: 'Datos incompletos.' };
+
+  // Re-verificar cliente
+  var alumno = null;
+  for (var i = 0; i < alumnos.length; i++) {
+    var a = alumnos[i];
+    if (stripAccents_((a.NOMBRE + ' ' + (a.APELLIDOS || '')).trim()) === nombreBusq) { alumno = a; break; }
+  }
+  if (!alumno || !stripAccents_(String(alumno.LINEA || '')).includes('FUTBOL'))
+    return { ok: false, error: 'Verificación fallida.' };
+
+  var cliente = null;
+  for (var j = 0; j < clientes.length; j++) {
+    if (String(clientes[j].ID_CLIENTE) === String(alumno.ID_CLIENTE)) { cliente = clientes[j]; break; }
+  }
+  var telCliente = String(cliente ? (cliente['TELÉFONO'] || cliente.TELEFONO || '') : '').replace(/\D/g, '').slice(-9);
+  if (telCliente !== telBusq) return { ok: false, error: 'Verificación fallida.' };
+
+  // 24 horas de antelación
+  var now = new Date();
+  var fechaObj = new Date(fecha + 'T' + RES_HORA_INI_ + ':00');
+  if ((fechaObj.getTime() - now.getTime()) < 24 * 3600000)
+    return { ok: false, error: 'La reserva debe hacerse con al menos 24 horas de antelación.' };
+
+  // Cuota mensual
+  var insActivas = inscripciones.filter(function(i) {
+    return String(i.ID_ALUMNO) === String(alumno.ID_ALUMNO) &&
+           String(i.ESTADO || '').toUpperCase() === 'ACTIVA' &&
+           (i.DIAS_SEMANA || i.DIA_SEMANA);
+  });
+  var quota   = cuotaMensual_(insActivas, now.getFullYear(), now.getMonth());
+  var mesStr  = fecha.slice(0, 7);
+  var usadoMes = reservas.filter(function(r) {
+    return String(r.ID_ALUMNO) === String(alumno.ID_ALUMNO) &&
+           String(r.FECHA || '').startsWith(mesStr) &&
+           String(r.ESTADO || '').toUpperCase() !== 'CANCELADA';
+  }).length;
+  if (usadoMes >= quota)
+    return { ok: false, error: 'Límite mensual alcanzado (' + quota + ' reservas). Podrás reservar el próximo mes.' };
+
+  // ¿Ya tiene reserva este día?
+  if (reservas.some(function(r) {
+    return r.FECHA === fecha && String(r.ID_ALUMNO) === String(alumno.ID_ALUMNO) &&
+           String(r.ESTADO || '').toUpperCase() !== 'CANCELADA';
+  })) return { ok: false, error: 'Ya tienes una reserva para esta fecha.' };
+
+  // ¿Es abonado SM Fútbol en este día de la semana? No necesita reservar su propia plaza
+  var dowCheck = new Date(fecha + 'T12:00:00').getDay();
+  var NAMES_AB = ['DOMINGO','LUNES','MARTES','MIERCOLES','JUEVES','VIERNES','SABADO'];
+  var esAbonado = inscripciones.some(function(ins) {
+    if (String(ins.ID_ALUMNO) !== String(alumno.ID_ALUMNO)) return false;
+    if (String(ins.ESTADO || '').toUpperCase() !== 'ACTIVA') return false;
+    if (!esFutbol_(String(ins.LINEA || ''))) return false;
+    var parts = String(ins.DIAS_SEMANA || ins.DIA_SEMANA || '').split(/[,;\s]+/).filter(Boolean);
+    return parts.some(function(p) {
+      var idx = NAMES_AB.findIndex(function(n) { return n.startsWith(stripAccents_(p.trim()).slice(0,3)); });
+      return idx === dowCheck;
+    });
+  });
+  if (esAbonado) return { ok: false, error: 'Ya tienes plaza en esta sesión por tu mensualidad. No es necesario reservar.' };
+
+  // Capacidad del día: abonados SM Fútbol únicos + reservas públicas
+  var dow = new Date(fecha + 'T12:00:00').getDay();
+  var NAMES = ['DOMINGO','LUNES','MARTES','MIERCOLES','JUEVES','VIERNES','SABADO'];
+  var seenCap = {};
+  inscripciones.forEach(function(i) {
+    if (String(i.ESTADO || '').toUpperCase() !== 'ACTIVA') return;
+    if (!esFutbol_(String(i.LINEA || ''))) return;
+    var parts = String(i.DIAS_SEMANA || i.DIA_SEMANA || '').split(/[,;\s]+/).filter(Boolean);
+    var tieneDia = parts.some(function(p) {
+      var norm = stripAccents_(p.trim()).slice(0, 3);
+      var idx = NAMES.findIndex(function(n) { return n.startsWith(norm); });
+      return idx === dow;
+    });
+    if (tieneDia) {
+      var key = String(i.ID_ALUMNO || i.NOMBRE_ALUMNO || '');
+      if (key) seenCap[key] = true;
+    }
+  });
+  var abonadosDia = Object.keys(seenCap).length;
+  var reservasDia = reservas.filter(function(r) {
+    return r.FECHA === fecha && String(r.ESTADO || '').toUpperCase() !== 'CANCELADA';
+  }).length;
+  if (abonadosDia + reservasDia >= RES_MAX_PLAZAS_)
+    return { ok: false, error: 'No quedan plazas libres para esta fecha.' };
+
+  // Crear reserva
+  var sheet = book.getSheetByName('RESERVAS');
+  if (!sheet) return { ok: false, error: 'Hoja RESERVAS no encontrada. Contacta con la academia.' };
+
+  var existentes = sheetToJSON(book, 'RESERVAS') || [];
+  var nextNum = existentes.length + 1;
+  var idReserva = 'RESERVA-' + String(nextNum).padStart(3, '0');
+  var token     = Utilities.getUuid();
+  var ahora     = Utilities.formatDate(now, 'Europe/Madrid', 'yyyy-MM-dd HH:mm:ss');
+  var nombreAlu = (alumno.NOMBRE + ' ' + (alumno.APELLIDOS || '')).trim();
+
+  appendRow('RESERVAS', {
+    ID_RESERVA: idReserva, ID_ALUMNO: String(alumno.ID_ALUMNO),
+    NOMBRE_ALUMNO: nombreAlu, EMAIL_CLIENTE: String(cliente ? (cliente.EMAIL || '') : ''),
+    TELEFONO_CLIENTE: telCliente, FECHA: fecha,
+    HORA_INI: RES_HORA_INI_, HORA_FIN: RES_HORA_FIN_,
+    ESTADO: 'CONFIRMADA', FECHA_CREACION: ahora, TOKEN_CANCEL: token, FUENTE: 'PUBLICA'
+  });
+
+  // Email de confirmación
+  var emailDest  = String(cliente ? (cliente.EMAIL || '') : '');
+  var fechaFmt   = formatFechaEs_(fecha);
+  var cancelUrl  = RES_APP_BASE_ + 'reservar.html?cancelar=' + token;
+  if (emailDest) {
+    try {
+      MailApp.sendEmail({
+        to: emailDest,
+        subject: '✅ Reserva confirmada – ' + fechaFmt + ' – SM Academia',
+        htmlBody: '<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto">' +
+          '<div style="background:#1a6b3a;padding:24px;text-align:center">' +
+          '<h1 style="color:#fff;font-size:20px;margin:0">SM Academia</h1></div>' +
+          '<div style="padding:24px">' +
+          '<h2 style="color:#1a6b3a;font-size:18px;margin-top:0">✅ Reserva confirmada</h2>' +
+          '<p style="margin:4px 0"><strong>Jugador:</strong> ' + nombreAlu + '</p>' +
+          '<p style="margin:4px 0"><strong>Fecha:</strong> ' + fechaFmt + '</p>' +
+          '<p style="margin:4px 0"><strong>Horario:</strong> ' + RES_HORA_INI_ + ' – ' + RES_HORA_FIN_ + '</p>' +
+          '<p style="margin:4px 0 20px"><strong>Referencia:</strong> ' + idReserva + '</p>' +
+          '<p style="font-size:13px;color:#555">¿Necesitas cancelar? Hazlo con al menos 24 h de antelación:</p>' +
+          '<a href="' + cancelUrl + '" style="display:inline-block;background:#ef4444;color:#fff;' +
+          'padding:12px 24px;border-radius:6px;text-decoration:none;font-weight:600;margin-bottom:24px">Cancelar reserva</a>' +
+          '<p style="font-size:11px;color:#999;margin-top:24px">SM Academia · <a href="' + RES_APP_BASE_ + '" style="color:#999">' + RES_APP_BASE_ + '</a></p>' +
+          '</div></div>',
+        name: 'SM Academia', replyTo: EMAIL_EMPRESA.director
+      });
+    } catch(e) { /* email fallido, reserva igualmente creada */ }
+  }
+
+  return { ok: true, idReserva: idReserva, fecha: fecha, fechaFmt: fechaFmt,
+           hora: RES_HORA_INI_ + ' – ' + RES_HORA_FIN_,
+           email: emailDest, token: token };
+}
+
+function cancelarReservaPublica_(data) {
+  var token = String(data.token || '').trim();
+  if (!token) return { ok: false, error: 'Token inválido.' };
+
+  var book    = ss_();
+  var reservas = sheetToJSON(book, 'RESERVAS') || [];
+  var reserva  = null;
+  for (var i = 0; i < reservas.length; i++) {
+    if (String(reservas[i].TOKEN_CANCEL || '') === token) { reserva = reservas[i]; break; }
+  }
+  if (!reserva) return { ok: false, error: 'Reserva no encontrada.' };
+  if (String(reserva.ESTADO || '').toUpperCase() === 'CANCELADA')
+    return { ok: false, error: 'Esta reserva ya estaba cancelada.' };
+
+  var fechaObj = new Date((reserva.FECHA || '') + 'T' + RES_HORA_INI_ + ':00');
+  if ((fechaObj.getTime() - new Date().getTime()) < 24 * 3600000)
+    return { ok: false, error: 'No es posible cancelar con menos de 24 horas de antelación.' };
+
+  updateRow('RESERVAS', reserva.ID_RESERVA, { ESTADO: 'CANCELADA' });
+  return { ok: true, idReserva: reserva.ID_RESERVA,
+           fecha: reserva.FECHA, fechaFmt: formatFechaEs_(reserva.FECHA || ''),
+           nombre: reserva.NOMBRE_ALUMNO || '' };
+}
+
+function getReservaPorToken_(data) {
+  var token = String(data.token || '').trim();
+  if (!token) return { ok: false, error: 'Token inválido.' };
+  var reservas = sheetToJSON(ss_(), 'RESERVAS') || [];
+  for (var i = 0; i < reservas.length; i++) {
+    var r = reservas[i];
+    if (String(r.TOKEN_CANCEL || '') === token) {
+      return { ok: true, idReserva: r.ID_RESERVA, nombre: r.NOMBRE_ALUMNO || '',
+               fecha: r.FECHA || '', fechaFmt: formatFechaEs_(r.FECHA || ''),
+               hora: RES_HORA_INI_ + ' – ' + RES_HORA_FIN_, estado: r.ESTADO || 'CONFIRMADA' };
+    }
+  }
+  return { ok: false, error: 'Reserva no encontrada.' };
+}
+
+// ── Aviso por email al crear reserva desde el panel admin ──────────────────
+
+function enviarAvisoReservaAdmin_(data) {
+  var email     = String(data.email    || '').trim();
+  var nombre    = String(data.nombre   || '').trim();
+  var fecha     = String(data.fecha    || '').trim();
+  var hIni      = String(data.horaIni  || RES_HORA_INI_).trim();
+  var hFin      = String(data.horaFin  || RES_HORA_FIN_).trim();
+  var notas     = String(data.notas    || '').trim();
+  var idReserva = String(data.idReserva|| '').trim();
+
+  if (!email) return { ok: false, error: 'Sin dirección de email.' };
+
+  var fechaFmt = formatFechaEs_(fecha) || fecha;
+
+  try {
+    MailApp.sendEmail({
+      to:      email,
+      subject: '📅 Reserva confirmada – ' + fechaFmt + ' – SM Academia',
+      htmlBody:
+        '<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto">' +
+        '<div style="background:#1a6b3a;padding:24px;text-align:center">' +
+        '<h1 style="color:#fff;font-size:20px;margin:0">SM Academia</h1></div>' +
+        '<div style="padding:24px">' +
+        '<h2 style="color:#1a6b3a;font-size:18px;margin-top:0">📅 Tienes una reserva</h2>' +
+        '<p style="margin:4px 0"><strong>Nombre:</strong> ' + nombre + '</p>' +
+        '<p style="margin:4px 0"><strong>Fecha:</strong> ' + fechaFmt + '</p>' +
+        '<p style="margin:4px 0"><strong>Horario:</strong> ' + hIni + ' – ' + hFin + '</p>' +
+        (idReserva ? '<p style="margin:4px 0"><strong>Referencia:</strong> ' + idReserva + '</p>' : '') +
+        (notas ? '<p style="margin:12px 0 4px"><strong>Notas:</strong></p><p style="margin:0;color:#374151">' + notas + '</p>' : '') +
+        '<p style="font-size:13px;color:#555;margin-top:20px">Para cualquier consulta o cancelación, contacta con la academia.</p>' +
+        '<p style="font-size:11px;color:#999;margin-top:24px">SM Academia · <a href="' + RES_APP_BASE_ + '" style="color:#999">' + RES_APP_BASE_ + '</a></p>' +
+        '</div></div>',
+      name:    'SM Academia',
+      replyTo: EMAIL_EMPRESA.director
+    });
+    return { ok: true };
+  } catch(e) {
+    return { ok: false, error: e.toString() };
+  }
+}
+
+// ── Stripe helpers ──────────────────────────────────────────────────────────
+
+function _stripePost_(path, paramsFlat) {
+  var key = PropertiesService.getScriptProperties().getProperty('STRIPE_SECRET');
+  if (!key) throw new Error('STRIPE_SECRET no configurada en Propiedades del script');
+  var payload = Object.keys(paramsFlat).map(function(k) {
+    return encodeURIComponent(k) + '=' + encodeURIComponent(paramsFlat[k]);
+  }).join('&');
+  var resp = UrlFetchApp.fetch('https://api.stripe.com/v1' + path, {
+    method: 'post',
+    headers: { Authorization: 'Basic ' + Utilities.base64Encode(key + ':') },
+    contentType: 'application/x-www-form-urlencoded',
+    payload: payload,
+    muteHttpExceptions: true
+  });
+  return JSON.parse(resp.getContentText());
+}
+
+function _stripeGet_(path) {
+  var key = PropertiesService.getScriptProperties().getProperty('STRIPE_SECRET');
+  if (!key) throw new Error('STRIPE_SECRET no configurada');
+  var resp = UrlFetchApp.fetch('https://api.stripe.com/v1' + path, {
+    headers: { Authorization: 'Basic ' + Utilities.base64Encode(key + ':') },
+    muteHttpExceptions: true
+  });
+  return JSON.parse(resp.getContentText());
+}
+
+// ── Slots para jugadores externos (sin restricción de inscripción) ──────────
+
+function getSlotsExternos_(data) {
+  var book         = ss_();
+  var inscripciones= sheetToJSON(book, 'INSCRIPCIONES');
+  var reservas     = sheetToJSON(book, 'RESERVAS') || [];
+  var now          = new Date();
+  var slots = slotsDisponibles_(inscripciones, reservas, '__EXTERNO__', now);
+  return { ok: true, slots: slots };
+}
+
+// ── Crear reserva pendiente de pago (jugadores externos) ───────────────────
+
+function crearReservaPendiente_(data) {
+  var nombre    = String(data.nombre   || '').trim();
+  var email     = String(data.email    || '').trim();
+  var telefono  = String(data.telefono || '').replace(/\D/g, '').slice(-9);
+  var fecha     = String(data.fecha    || '');
+  var esAlcotan = data.esAlcotan === true || data.esAlcotan === 'true';
+
+  if (!nombre || !email || telefono.length < 9 || !/^\d{4}-\d{2}-\d{2}$/.test(fecha))
+    return { ok: false, error: 'Datos incompletos.' };
+  if (!/^[^@]+@[^@]+\.[^@]+$/.test(email))
+    return { ok: false, error: 'Email inválido.' };
+
+  var now = new Date();
+  var fechaObj = new Date(fecha + 'T' + RES_HORA_INI_ + ':00');
+  if ((fechaObj.getTime() - now.getTime()) < 24 * 3600000)
+    return { ok: false, error: 'La reserva debe hacerse con al menos 24 horas de antelación.' };
+
+  var book         = ss_();
+  var inscripciones= sheetToJSON(book, 'INSCRIPCIONES');
+  var reservas     = sheetToJSON(book, 'RESERVAS') || [];
+
+  var dow = new Date(fecha + 'T12:00:00').getDay();
+  var NAMES = ['DOMINGO','LUNES','MARTES','MIERCOLES','JUEVES','VIERNES','SABADO'];
+  var seenCap = {};
+  inscripciones.forEach(function(i) {
+    if (String(i.ESTADO || '').toUpperCase() !== 'ACTIVA') return;
+    if (!esFutbol_(String(i.LINEA || ''))) return;
+    var parts = String(i.DIAS_SEMANA || i.DIA_SEMANA || '').split(/[,;\s]+/).filter(Boolean);
+    var tieneDia = parts.some(function(p) {
+      var idx = NAMES.findIndex(function(n) { return n.startsWith(stripAccents_(p.trim()).slice(0, 3)); });
+      return idx === dow;
+    });
+    if (tieneDia) { var key = String(i.ID_ALUMNO || ''); if (key) seenCap[key] = true; }
+  });
+  var abonadosDia = Object.keys(seenCap).length;
+  var reservasDia = reservas.filter(function(r) {
+    var est = String(r.ESTADO || '').toUpperCase();
+    return r.FECHA === fecha && (est === 'CONFIRMADA' || est === 'PENDIENTE_PAGO');
+  }).length;
+  if (abonadosDia + reservasDia >= RES_MAX_PLAZAS_)
+    return { ok: false, error: 'No quedan plazas libres para esta fecha.' };
+
+  var sheet = book.getSheetByName('RESERVAS');
+  if (!sheet) return { ok: false, error: 'Hoja RESERVAS no encontrada.' };
+  var existentes = sheetToJSON(book, 'RESERVAS') || [];
+
+  // Prevenir doble pago: si ya existe PENDIENTE_PAGO para misma persona+fecha, reutilizar sesión Stripe
+  var nombreUpper = nombre.toUpperCase();
+  var dupPend = null;
+  for (var di = 0; di < existentes.length; di++) {
+    var er = existentes[di];
+    if (er.FECHA === fecha &&
+        String(er.NOMBRE_ALUMNO || '').toUpperCase() === nombreUpper &&
+        String(er.ESTADO || '').toUpperCase() === 'PENDIENTE_PAGO' &&
+        er.STRIPE_SESSION) { dupPend = er; break; }
+  }
+  if (dupPend) {
+    try {
+      var existSes = _stripeGet_('/checkout/sessions/' + dupPend.STRIPE_SESSION);
+      if (existSes.payment_status === 'paid')
+        return confirmarPagoReserva_({ sessionId: dupPend.STRIPE_SESSION, idReserva: dupPend.ID_RESERVA });
+      if (existSes.status === 'open' && existSes.url)
+        return { ok: true, idReserva: dupPend.ID_RESERVA, sessionId: dupPend.STRIPE_SESSION,
+                 checkoutUrl: existSes.url, fecha: dupPend.FECHA,
+                 fechaFmt: formatFechaEs_(dupPend.FECHA) };
+    } catch(dupE) {}
+    updateRow('RESERVAS', dupPend.ID_RESERVA, { ESTADO: 'CANCELADA' });
+  }
+
+  var nextNum    = existentes.length + 1;
+  var idReserva  = 'RESERVA-' + String(nextNum).padStart(3, '0');
+  var token      = Utilities.getUuid();
+  var ahora      = Utilities.formatDate(now, 'Europe/Madrid', 'yyyy-MM-dd HH:mm:ss');
+  var precioCents= esAlcotan ? 1700 : 2000;
+  var precioLabel= esAlcotan ? '17,00 €' : '20,00 €';
+  var clubLabel  = esAlcotan ? 'C.D. Alcotán Canarias' : 'Externo';
+  var fechaFmt   = formatFechaEs_(fecha);
+
+  appendRow('RESERVAS', {
+    ID_RESERVA: idReserva, ID_ALUMNO: '', NOMBRE_ALUMNO: nombre,
+    EMAIL_CLIENTE: email, TELEFONO_CLIENTE: telefono, FECHA: fecha,
+    HORA_INI: RES_HORA_INI_, HORA_FIN: RES_HORA_FIN_,
+    ESTADO: 'PENDIENTE_PAGO', FECHA_CREACION: ahora,
+    TOKEN_CANCEL: token, FUENTE: 'PUBLICA_PAGO', STRIPE_SESSION: ''
+  });
+
+  var successUrl = RES_APP_BASE_ + 'reservar.html?pago=ok&session_id={CHECKOUT_SESSION_ID}&id=' + encodeURIComponent(idReserva);
+  var cancelUrl  = RES_APP_BASE_ + 'reservar.html?pago=cancel';
+
+  var sessionData;
+  try {
+    sessionData = _stripePost_('/checkout/sessions', {
+      'mode': 'payment',
+      'customer_email': email,
+      'payment_method_types[0]': 'card',
+      'line_items[0][price_data][currency]': 'eur',
+      'line_items[0][price_data][unit_amount]': String(precioCents),
+      'line_items[0][price_data][product_data][name]': 'Sesión grupal SM Fútbol · ' + fechaFmt,
+      'line_items[0][price_data][product_data][description]': '17:00–18:30 · ' + clubLabel,
+      'line_items[0][quantity]': '1',
+      'success_url': successUrl,
+      'cancel_url': cancelUrl,
+      'metadata[idReserva]': idReserva
+    });
+  } catch(e) {
+    updateRow('RESERVAS', idReserva, { ESTADO: 'CANCELADA' });
+    return { ok: false, error: 'Error al crear sesión de pago: ' + e.toString() };
+  }
+
+  if (sessionData.error) {
+    updateRow('RESERVAS', idReserva, { ESTADO: 'CANCELADA' });
+    return { ok: false, error: 'Error Stripe: ' + (sessionData.error.message || 'inténtalo de nuevo') };
+  }
+
+  updateRow('RESERVAS', idReserva, { STRIPE_SESSION: sessionData.id });
+
+  return { ok: true, idReserva: idReserva, sessionId: sessionData.id,
+           checkoutUrl: sessionData.url, precioLabel: precioLabel,
+           fecha: fecha, fechaFmt: fechaFmt };
+}
+
+// ── Confirmar reserva tras pago Stripe ─────────────────────────────────────
+
+function confirmarPagoReserva_(data) {
+  var sessionId = String(data.sessionId || '').trim();
+  var idReserva = String(data.idReserva || '').trim();
+  if (!sessionId || !idReserva) return { ok: false, error: 'Datos incompletos.' };
+
+  var book     = ss_();
+  var reservas = sheetToJSON(book, 'RESERVAS') || [];
+  var reserva  = null;
+  for (var i = 0; i < reservas.length; i++) {
+    if (String(reservas[i].ID_RESERVA || '') === idReserva) { reserva = reservas[i]; break; }
+  }
+  if (!reserva) return { ok: false, error: 'Reserva no encontrada.' };
+
+  var estado = String(reserva.ESTADO || '').toUpperCase();
+  if (estado === 'CONFIRMADA')
+    return { ok: true, idReserva: idReserva, fecha: reserva.FECHA || '',
+             fechaFmt: formatFechaEs_(reserva.FECHA || ''), nombre: reserva.NOMBRE_ALUMNO || '',
+             email: reserva.EMAIL_CLIENTE || '', hora: RES_HORA_INI_ + ' – ' + RES_HORA_FIN_,
+             token: reserva.TOKEN_CANCEL || '' };
+
+  var session;
+  try {
+    session = _stripeGet_('/checkout/sessions/' + sessionId);
+  } catch(e) {
+    return { ok: false, error: 'Error al verificar el pago.' };
+  }
+  if (session.error) return { ok: false, error: 'Error al verificar el pago.' };
+  if (session.payment_status !== 'paid') return { ok: false, error: 'El pago no se ha completado.' };
+
+  updateRow('RESERVAS', idReserva, { ESTADO: 'CONFIRMADA', STRIPE_SESSION: sessionId });
+
+  var nombre   = reserva.NOMBRE_ALUMNO || '';
+  var email    = reserva.EMAIL_CLIENTE || '';
+  var fecha    = reserva.FECHA || '';
+  var fechaFmt = formatFechaEs_(fecha);
+  var cancelUrl= RES_APP_BASE_ + 'reservar.html?cancelar=' + (reserva.TOKEN_CANCEL || '');
+
+  if (email) {
+    try {
+      MailApp.sendEmail({
+        to: email,
+        subject: '✅ Reserva confirmada · Pago recibido – ' + fechaFmt + ' – SM Academia',
+        htmlBody: '<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto">' +
+          '<div style="background:#1a6b3a;padding:24px;text-align:center">' +
+          '<h1 style="color:#fff;font-size:20px;margin:0">SM Academia</h1></div>' +
+          '<div style="padding:24px">' +
+          '<h2 style="color:#1a6b3a;font-size:18px;margin-top:0">✅ Reserva confirmada · Pago recibido</h2>' +
+          '<p style="margin:4px 0"><strong>Jugador:</strong> ' + nombre + '</p>' +
+          '<p style="margin:4px 0"><strong>Fecha:</strong> ' + fechaFmt + '</p>' +
+          '<p style="margin:4px 0"><strong>Horario:</strong> ' + RES_HORA_INI_ + ' – ' + RES_HORA_FIN_ + '</p>' +
+          '<p style="margin:4px 0 20px"><strong>Referencia:</strong> ' + idReserva + '</p>' +
+          '<p style="font-size:13px;color:#555">¿Necesitas cancelar? Hazlo con al menos 24 h de antelación:</p>' +
+          '<a href="' + cancelUrl + '" style="display:inline-block;background:#ef4444;color:#fff;' +
+          'padding:12px 24px;border-radius:6px;text-decoration:none;font-weight:600;margin-bottom:24px">Cancelar reserva</a>' +
+          '</div></div>',
+        name: 'SM Academia', replyTo: EMAIL_EMPRESA.director
+      });
+    } catch(e) {}
+  }
+
+  return { ok: true, idReserva: idReserva, fecha: fecha, fechaFmt: fechaFmt,
+           nombre: nombre, email: email, hora: RES_HORA_INI_ + ' – ' + RES_HORA_FIN_,
+           token: reserva.TOKEN_CANCEL || '' };
+}
+
+// ── Stripe webhook (checkout.session.completed) ────────────────────────────
+
+function stripeWebhook_(evt) {
+  if (!evt || evt.type !== 'checkout.session.completed') return { ok: true, skipped: true };
+  var obj = evt.data && evt.data.object;
+  if (!obj) return { ok: false, error: 'missing event object' };
+  var sessionId = obj.id;
+  var idReserva = obj.metadata && obj.metadata.idReserva;
+  if (!sessionId || !idReserva) return { ok: false, error: 'missing sessionId or idReserva in metadata' };
+  return confirmarPagoReserva_({ sessionId: sessionId, idReserva: idReserva });
+}
+
+// ── Helpers internos ────────────────────────────────────────────────────────
+
+function cuotaMensual_(insActivas, year, month) {
+  var NAMES = ['DOMINGO','LUNES','MARTES','MIERCOLES','JUEVES','VIERNES','SABADO'];
+  var uniqueDays = [];
+  insActivas.forEach(function(ins) {
+    String(ins.DIAS_SEMANA || ins.DIA_SEMANA || '').split(/[,;\s]+/).filter(Boolean)
+      .forEach(function(p) {
+        var idx = NAMES.findIndex(function(n) { return n.startsWith(stripAccents_(p.trim()).slice(0, 3)); });
+        if (idx >= 0 && uniqueDays.indexOf(idx) === -1) uniqueDays.push(idx);
+      });
+  });
+  if (!uniqueDays.length) return 4;
+  var total = 0, daysInMonth = new Date(year, month + 1, 0).getDate();
+  for (var d = 1; d <= daysInMonth; d++) {
+    if (uniqueDays.indexOf(new Date(year, month, d).getDay()) >= 0) total++;
+  }
+  return total;
+}
+
+function slotsDisponibles_(inscripciones, reservas, idAlumno, now) {
+  var NAMES = ['DOMINGO','LUNES','MARTES','MIERCOLES','JUEVES','VIERNES','SABADO'];
+
+  // Solo inscripciones SM Fútbol activas (todas, sin dedup global)
+  var smFutbolActivas = inscripciones.filter(function(i) {
+    if (String(i.ESTADO || '').toUpperCase() !== 'ACTIVA') return false;
+    if (!esFutbol_(String(i.LINEA || ''))) return false;
+    return !!(i.DIAS_SEMANA || i.DIA_SEMANA);
+  });
+
+  // Días de sesión = unión de todos los días de las inscripciones SM Fútbol
+  var sessionDays = [];
+  smFutbolActivas.forEach(function(ins) {
+    String(ins.DIAS_SEMANA || ins.DIA_SEMANA || '').split(/[,;\s]+/).filter(Boolean)
+      .forEach(function(p) {
+        var idx = NAMES.findIndex(function(n) { return n.startsWith(stripAccents_(p.trim()).slice(0, 3)); });
+        if (idx >= 0 && sessionDays.indexOf(idx) === -1) sessionDays.push(idx);
+      });
+  });
+
+  var slots = [];
+  for (var i = 1; i <= 45 && slots.length < 12; i++) {
+    var date = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
+    var dow  = date.getDay();
+    if (sessionDays.indexOf(dow) === -1) continue;
+    if ((date.getTime() - now.getTime()) < 24 * 3600000) continue;
+
+    var fechaStr = Utilities.formatDate(date, 'Europe/Madrid', 'yyyy-MM-dd');
+
+    // Abonados: alumnos SM Fútbol únicos (por ID_ALUMNO) con este día en su inscripción
+    var seenAlu = {};
+    smFutbolActivas.forEach(function(ins) {
+      var parts = String(ins.DIAS_SEMANA || ins.DIA_SEMANA || '').split(/[,;\s]+/).filter(Boolean);
+      var tieneDia = parts.some(function(p) {
+        var idx = NAMES.findIndex(function(n) { return n.startsWith(stripAccents_(p.trim()).slice(0, 3)); });
+        return idx === dow;
+      });
+      if (tieneDia) {
+        var key = String(ins.ID_ALUMNO || ins.NOMBRE_ALUMNO || '');
+        if (key) seenAlu[key] = true;
+      }
+    });
+    var abonadosDia = Object.keys(seenAlu).length;
+
+    var reservasDia = reservas.filter(function(r) {
+      return r.FECHA === fechaStr && String(r.ESTADO || '').toUpperCase() !== 'CANCELADA';
+    }).length;
+
+    var total = abonadosDia + reservasDia;
+    var libres = Math.max(0, RES_MAX_PLAZAS_ - total);
+    var listaEspera = total >= RES_MAX_PLAZAS_;
+
+    var yaReservado = reservas.some(function(r) {
+      return r.FECHA === fechaStr && String(r.ID_ALUMNO) === String(idAlumno) &&
+             String(r.ESTADO || '').toUpperCase() !== 'CANCELADA';
+    });
+
+    // El alumno ya tiene plaza por mensualidad en este día de semana
+    var esAbonado = inscripciones.some(function(ins) {
+      if (String(ins.ID_ALUMNO) !== String(idAlumno)) return false;
+      if (String(ins.ESTADO || '').toUpperCase() !== 'ACTIVA') return false;
+      if (!esFutbol_(String(ins.LINEA || ''))) return false;
+      var parts = String(ins.DIAS_SEMANA || ins.DIA_SEMANA || '').split(/[,;\s]+/).filter(Boolean);
+      return parts.some(function(p) {
+        var idx = NAMES.findIndex(function(n) { return n.startsWith(stripAccents_(p.trim()).slice(0, 3)); });
+        return idx === dow;
+      });
+    });
+
+    slots.push({ fecha: fechaStr, fechaFmt: formatFechaEs_(fechaStr), dow: dow,
+                 libres: libres, listaEspera: listaEspera, yaReservado: yaReservado,
+                 esAbonado: esAbonado, abonadosDia: abonadosDia });
+  }
+  return slots;
+}
+
+function formatFechaEs_(fecha) {
+  if (!fecha) return '';
+  var DIAS  = ['Domingo','Lunes','Martes','Miércoles','Jueves','Viernes','Sábado'];
+  var MESES = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto',
+               'septiembre','octubre','noviembre','diciembre'];
+  var d = new Date(fecha + 'T12:00:00');
+  return DIAS[d.getDay()] + ', ' + d.getDate() + ' de ' + MESES[d.getMonth()];
+}
+
+// ===========================================================================
+//  CAMPUS NAVIDAD 2026 — EMAILS DE CONFIRMACIÓN DE PLAZA
+// ===========================================================================
+function enviarConfirmacionCampusNavidad_(body) {
+  var book = ss_();
+  var actividades   = sheetToJSON(book, 'ACTIVIDADES');
+  var inscripciones = sheetToJSON(book, 'INSCRIPCIONES');
+  var alumnos       = sheetToJSON(book, 'ALUMNOS');
+  var clientes      = sheetToJSON(book, 'CLIENTES');
+
+  // IDs de actividades de tipo CAMPUS (dinámico)
+  var campusActIds = {};
+  actividades.forEach(function(a) {
+    if (String(a.TIPO || '').toUpperCase() === 'CAMPUS') campusActIds[String(a.ID)] = a;
+  });
+
+  var alumnoMap = {};
+  alumnos.forEach(function(a) { alumnoMap[String(a.ID_ALUMNO)] = a; });
+
+  var clienteMap = {};
+  clientes.forEach(function(c) { clienteMap[String(c.ID_CLIENTE)] = c; });
+
+  // Configuración de pago desde Script Properties
+  var props = PropertiesService.getScriptProperties();
+  var bizum = props.getProperty('BIZUM_CAMPUS') || '';
+  var iban  = props.getProperty('IBAN_EMPRESA') || '';
+
+  // Filtrar inscripciones de campus activas
+  var target = body && body.inscripcionId ? String(body.inscripcionId) : null;
+  var campusInsc = inscripciones.filter(function(i) {
+    if (String(i.ESTADO || '').toUpperCase() === 'BAJA') return false;
+    if (!campusActIds[String(i.ID_ACTIVIDAD)]) return false;
+    if (target) return String(i.ID_INSCRIPCION) === target;
+    return true;
+  });
+
+  if (!campusInsc.length) {
+    return { ok: false, error: 'No hay inscripciones activas al campus navidad' };
+  }
+
+  var enviados = 0, errores = [];
+
+  campusInsc.forEach(function(insc) {
+    try {
+      var alumno  = alumnoMap[String(insc.ID_ALUMNO)] || {};
+      var cliente = clienteMap[String(alumno.ID_CLIENTE || '')] || {};
+      var email   = cliente.EMAIL || '';
+      if (!email) { errores.push('Sin email: ' + insc.ID_INSCRIPCION); return; }
+
+      var activ      = campusActIds[String(insc.ID_ACTIVIDAD)] || {};
+      var precio     = insc.PRECIO_ACORDADO || activ.PRECIO || '';
+      var nombreFam  = ((cliente.NOMBRE||'') + ' ' + (cliente.APELLIDOS||'')).trim();
+      var nombreNiño = ((alumno.NOMBRE||'')  + ' ' + (alumno.APELLIDOS||'')).trim();
+      MailApp.sendEmail({
+        to:       email,
+        replyTo:  EMAIL_EMPRESA.director,
+        name:     'SM Academia · Campus de Navidad',
+        subject:  '✅ Plaza confirmada · Campus de Navidad 2026 — SM Academia',
+        htmlBody: _htmlCampus_(nombreFam, nombreNiño, activ, precio, bizum, iban, insc.ID_INSCRIPCION),
+      });
+      enviados++;
+    } catch(err) {
+      errores.push(String(insc.ID_INSCRIPCION) + ': ' + err.message);
+    }
+  });
+
+  return { ok: true, enviados: enviados, total: campusInsc.length, errores: errores };
+}
+
+function _htmlCampus_(familia, alumno, activ, precio, bizum, iban, refInsc) {
+  var nombreAct  = String(activ.NOMBRE  || 'Campus Navidad 2026');
+  var linea      = String(activ.LINEA   || '').toUpperCase().trim();
+  var centro     = String(activ.CENTRO  || '').toUpperCase().trim();
+  var esSemana   = /semana/i.test(nombreAct);
+  var esDiaSuelto = /d[íi]a suelto/i.test(nombreAct);
+
+  var ubicacion, actividadesHtml, cierreTexto;
+  if (linea === 'SM FÚTBOL') {
+    ubicacion       = 'Campo de Fútbol Cuevas Torres · Las Palmas de G.C.';
+    actividadesHtml = '<h3 style="margin:0 0 10px;color:#1b5e20;font-size:14px">⚽ ¿Qué vamos a hacer?</h3>'
+      + '<p style="margin:0;font-size:14px;line-height:1.6;color:#2e7d32"><strong>Tecnificación · Partidos · Panna</strong><br>'
+      + 'Días de fútbol en Cuevas Torres: entrenamientos, duelos 1vs1 de Panna, partidos entre compañeros y mucha diversión en un ambiente seguro y familiar. ¡Garantizamos que lo van a disfrutar al máximo!</p>';
+    cierreTexto     = '¡Hasta el campus y felices fiestas! 🎅';
+  } else if (centro === 'CEIP ESCALERITAS') {
+    ubicacion       = 'CEIP Escaleritas · Las Palmas de G.C.';
+    actividadesHtml = '<h3 style="margin:0 0 10px;color:#1b5e20;font-size:14px">🏃 ¿Qué vamos a hacer?</h3>'
+      + '<p style="margin:0;font-size:14px;line-height:1.6;color:#2e7d32"><strong>Multideporte · Baile · Manualidades</strong><br>'
+      + 'Cada jornada combina actividad física, taller creativo y juego en grupo: deportes, coreografías, manualidades navideñas y mucho más. ¡Un campus para disfrutar juntos!</p>';
+    cierreTexto     = '¡Hasta el campus y felices fiestas! 🎄';
+  } else if (centro === 'CEIP ATLÁNTIDA') {
+    ubicacion       = 'CEIP Atlántida · Las Palmas de G.C.';
+    actividadesHtml = '<h3 style="margin:0 0 10px;color:#1b5e20;font-size:14px">🎄 ¿Qué vamos a hacer?</h3>'
+      + '<p style="margin:0;font-size:14px;line-height:1.6;color:#2e7d32"><strong>Actividades navideñas</strong><br>'
+      + 'Días de diversión, deporte y actividades en un ambiente festivo. ¡Garantizamos una experiencia única para los más pequeños!</p>';
+    cierreTexto     = '¡Hasta el campus y felices fiestas! 🎅';
+  } else {
+    ubicacion       = centro || 'Campus Navidad 2026';
+    actividadesHtml = '<h3 style="margin:0 0 10px;color:#1b5e20;font-size:14px">🎄 ¿Qué vamos a hacer?</h3>'
+      + '<p style="margin:0;font-size:14px;line-height:1.6;color:#2e7d32"><strong>Actividades navideñas</strong><br>'
+      + 'Días de diversión y aprendizaje que vuestros hijos e hijas recordarán para siempre.</p>';
+    cierreTexto     = '¡Hasta el campus y felices fiestas! 🎅';
+  }
+
+  var fechaRow = esDiaSuelto
+    ? '<tr><td style="padding:5px 10px 5px 0;color:#666">📅 Fecha</td><td style="padding:5px 0;font-weight:600">A confirmar</td></tr>'
+    : esSemana
+    ? '<tr><td style="padding:5px 10px 5px 0;color:#666">📅 Fechas</td><td style="padding:5px 0;font-weight:600">Semana 1 ó Semana 2 · Del 23 dic al 5 ene</td></tr>'
+    : '<tr><td style="padding:5px 10px 5px 0;color:#666">📅 Fechas</td><td style="padding:5px 0;font-weight:600">Del 23 de diciembre al 5 de enero · 8 jornadas</td></tr>';
+
+  var ibanRow = iban
+    ? '<p style="margin:14px 0 6px;font-size:14px"><strong>2. Transferencia bancaria</strong><br>'
+    + '<code style="background:#f5f5f5;padding:3px 8px;border-radius:4px;font-size:13px">' + iban + '</code><br>'
+    + '<span style="font-size:12px;color:#666">Concepto: Campus Navidad 2026 · ' + alumno + '</span></p>'
+    : '';
+  var enlacePago = String(activ.ENLACE_PAGO || '').trim();
+  var stripeBtn  = enlacePago
+    ? '<p style="margin:12px 0"><a href="' + enlacePago + '" style="display:inline-block;background:#635bff;color:#fff;padding:12px 24px;border-radius:6px;text-decoration:none;font-size:14px;font-weight:600">💳 Pagar ahora</a></p>'
+    : '';
+  var precioRow = precio
+    ? '<tr><td style="padding:5px 10px 5px 0;color:#666">💶 Precio</td><td style="padding:5px 0;font-weight:600;color:#2e7d32">' + precio + ' €</td></tr>'
+    : '';
+  var bizumRow = bizum
+    ? '<p style="margin:6px 0;font-size:14px"><strong>1. Bizum</strong><br><span style="font-size:18px;font-weight:700;color:#1565c0;letter-spacing:1px">' + bizum + '</span><span style="font-size:12px;color:#666"> · A nombre de <em>SM Academia</em></span></p>'
+    : '';
+
+  return '<div style="font-family:Arial,sans-serif;max-width:580px;margin:0 auto;color:#222">'
+  + '<div style="background:linear-gradient(135deg,#1b5e20 0%,#2e7d32 60%,#43a047 100%);padding:32px;border-radius:12px 12px 0 0;text-align:center">'
+  +   '<p style="color:#a5d6a7;font-size:12px;letter-spacing:2px;text-transform:uppercase;margin:0 0 8px">SM Academia · Campus de Navidad 2026</p>'
+  +   '<h1 style="color:#fff;margin:0;font-size:28px;font-weight:700">🎄 ¡Plaza confirmada!</h1>'
+  + '</div>'
+  + '<div style="background:#fafafa;padding:32px;border:1px solid #e8e8e8;border-top:none;border-radius:0 0 12px 12px">'
+  +   '<p style="font-size:16px;line-height:1.6">Hola, familia <strong>' + familia + '</strong>:</p>'
+  +   '<p style="font-size:15px;line-height:1.6;color:#333">Nos alegra confirmaros que <strong>' + alumno + '</strong> tiene plaza reservada en el <strong>Campus de Navidad 2026</strong> en <strong>' + ubicacion + '</strong>. ¡Gracias por vuestra confianza e interés, es un placer teneros con nosotros!</p>'
+  +   '<div style="background:#fff;border:1px solid #e0e0e0;border-left:4px solid #2e7d32;border-radius:6px;padding:20px;margin:24px 0">'
+  +     '<h3 style="margin:0 0 14px;color:#1b5e20;font-size:15px">📋 Datos del campus</h3>'
+  +     '<table style="border-collapse:collapse;width:100%;font-size:14px">'
+  +       '<tr><td style="padding:5px 10px 5px 0;color:#666">📍 Lugar</td><td style="padding:5px 0;font-weight:600">' + ubicacion + '</td></tr>'
+  +       fechaRow
+  +       '<tr><td style="padding:5px 10px 5px 0;color:#666">⏰ Horario</td><td style="padding:5px 0;font-weight:600">09:00 — 13:00 h</td></tr>'
+  +       '<tr><td style="padding:5px 10px 5px 0;color:#666">🎭 Modalidad</td><td style="padding:5px 0;font-weight:600">' + nombreAct + '</td></tr>'
+  +       precioRow
+  +       '<tr><td style="padding:5px 10px 5px 0;color:#666;font-size:12px">🔖 Ref.</td><td style="padding:5px 0;font-size:12px;color:#888">' + refInsc + '</td></tr>'
+  +     '</table>'
+  +   '</div>'
+  +   '<div style="background:#e8f5e9;border-radius:6px;padding:16px 20px;margin:0 0 24px">'
+  +     actividadesHtml
+  +   '</div>'
+  +   '<div style="background:#fff;border:1px solid #e0e0e0;border-left:4px solid #1565c0;border-radius:6px;padding:20px;margin:0 0 24px">'
+  +     '<h3 style="margin:0 0 14px;color:#1565c0;font-size:15px">💳 Formas de pago</h3>'
+  +     bizumRow
+  +     ibanRow
+  +     stripeBtn
+  +     '<p style="margin:14px 0 0;font-size:12px;color:#888">Envíanos el justificante a <a href="mailto:direccion@sm-academia.com" style="color:#1565c0">direccion@sm-academia.com</a>.</p>'
+  +   '</div>'
+  +   '<p style="font-size:14px;line-height:1.7;color:#555">Este diciembre va a ser especial. Vuestros hijos e hijas van a vivir una experiencia única, con mucha energía, nuevos amigos y aprendizajes que se quedan para siempre. ¡En SM Academia estamos deseando recibirlos! 🌟</p>'
+  +   '<p style="font-size:14px;color:#555">Cualquier duda, estamos en <a href="mailto:direccion@sm-academia.com" style="color:#2e7d32">direccion@sm-academia.com</a>.</p>'
+  +   '<p style="margin-top:28px;font-size:14px"><strong>' + cierreTexto + '</strong><br><span style="color:#666">Samy y el equipo de SM Academia</span></p>'
+  +   '<hr style="border:none;border-top:1px solid #e0e0e0;margin:28px 0 16px">'
+  +   '<p style="font-size:11px;color:#aaa;margin:0">SM Academia · Campus de Navidad 2026 · <a href="https://academiasmfutbol.github.io/sistema/" style="color:#aaa">Portal de familias</a></p>'
+  + '</div>'
+  + '</div>';
+}
+
+// ===========================================================================
+//  FIRMA PROTOCOLO DE ACOSO
+// ===========================================================================
+function firmarProtocolo_(body) {
+  var book  = ss_();
+  var sheet = book.getSheetByName('FIRMAS_PROTOCOLO');
+  if (!sheet) {
+    sheet = book.insertSheet('FIRMAS_PROTOCOLO');
+    sheet.appendRow(['ID_FIRMA','ID_MONITOR','NOMBRE','APELLIDOS','DNI','EMAIL','FECHA_FIRMA','VERSION_DOC','DISPOSITIVO']);
+    sheet.getRange(1,1,1,9).setFontWeight('bold');
+  }
+  var id = 'FP' + Date.now();
+  sheet.appendRow([
+    id,
+    body.id        || '',
+    body.nombre    || '',
+    body.apellidos || '',
+    body.dni       || '',
+    body.email     || '',
+    new Date().toISOString(),
+    body.version   || '2026-10-09',
+    body.dispositivo || ''
+  ]);
+  return { ok: true, id: id };
 }
