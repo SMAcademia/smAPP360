@@ -296,18 +296,13 @@ function sheetToJSON(book, sheetName) {
   var lastCol = sheet.getLastColumn();
   if (lastRow < 2 || lastCol < 1) return [];
 
-  var range        = sheet.getRange(1, 1, lastRow, lastCol);
-  var data         = range.getValues();
-  var displayData  = range.getDisplayValues();
-  var headers      = data[0].map(function(h) { return String(h).trim(); });
-  // Columnas que deben leerse siempre como texto (listas de IDs separadas por coma/punto y coma)
-  var TEXT_COLS    = { 'ALUMNOS_PRESENTES': true, 'ID_MONITOR': true };
-  var rows         = [];
+  var data    = sheet.getRange(1, 1, lastRow, lastCol).getValues();
+  var headers = data[0].map(function(h) { return String(h).trim(); });
+  var rows    = [];
 
   for (var i = 1; i < data.length; i++) {
-    var row        = data[i];
-    var displayRow = displayData[i];
-    var isEmpty    = row.every(function(c) { return c === '' || c === null || c === undefined; });
+    var row     = data[i];
+    var isEmpty = row.every(function(c) { return c === '' || c === null || c === undefined; });
     if (isEmpty) continue;
 
     var obj = {};
@@ -315,16 +310,17 @@ function sheetToJSON(book, sheetName) {
       var v = row[j];
       if (v instanceof Date) {
         if (h.indexOf('HORA') !== -1) {
-          // Usar 'Atlantic/Canary' para evitar offset con 'Europe/Madrid' (Islas Canarias UTC+0/+1)
           obj[h] = Utilities.formatDate(v, 'Atlantic/Canary', 'HH:mm');
         } else {
           obj[h] = Utilities.formatDate(v, Session.getScriptTimeZone(), 'yyyy-MM-dd');
         }
-      } else if (TEXT_COLS[h]) {
-        // Leer valor mostrado: locale español convierte "47,12" en número 47.12;
-        // getDisplayValues() devuelve "47,12" respetando el formato regional
-        obj[h] = displayRow[j] || '';
       } else {
+        // Para columnas de texto (ID_MONITOR, ALUMNOS_PRESENTES…) el formato @STRING@
+        // garantiza que getValues() devuelve string; si legacy llega como número,
+        // forzamos String() para no romper los split(',') / split(/[,;]/) del frontend
+        if (_isTextCol_(h) && typeof v === 'number') {
+          v = String(v);
+        }
         obj[h] = (v !== null && v !== undefined) ? v : '';
       }
     });
