@@ -187,6 +187,7 @@ tr:hover td{background:#f8f8f8}
 .toast.error{background:var(--red)}
 .toast.info{background:var(--blue)}
 @keyframes slideIn{from{transform:translateX(120%);opacity:0}to{transform:translateX(0);opacity:1}}
+@keyframes spin{to{transform:rotate(360deg)}}
 
 /* ── Empty state ────────────────────────────────────────────────────────── */
 .empty{text-align:center;padding:48px 20px;color:var(--text3)}
@@ -4993,8 +4994,8 @@ function facturaDesdePago(p) {
         'Pago ya incluido en factura',
         `<p>Este cliente tiene la factura <strong>${esc(facExistente.ID_FACTURA)}</strong> emitida para <strong>${esc(pMes)}</strong>.</p>
          <p style="font-size:13px;color:var(--text3)">¿Vincular este pago a esa factura existente?</p>`,
-        `<button class="btn" onclick="_vincularPagoAFactura('${esc(pId)}','${esc(facExistente.ID_FACTURA)}')">Vincular a ${esc(facExistente.ID_FACTURA)}</button>
-         <button class="btn btn-secondary" onclick="closeModal()">Cancelar</button>`
+        `<button class="btn" id="btn-vincular" onclick="_vincularPagoAFactura('${esc(pId)}','${esc(facExistente.ID_FACTURA)}')">Vincular a ${esc(facExistente.ID_FACTURA)}</button>
+         <button class="btn btn-secondary" id="btn-vincular-cancel" onclick="closeModal()">Cancelar</button>`
       );
       return;
     }
@@ -5038,6 +5039,13 @@ function facturaDesdePago(p) {
 }
 
 async function _vincularPagoAFactura(pagoId, facId) {
+  const btnVinc   = document.getElementById('btn-vincular');
+  const btnCancel = document.getElementById('btn-vincular-cancel');
+  if (btnVinc) {
+    btnVinc.disabled   = true;
+    btnVinc.innerHTML  = '<span style="display:inline-flex;align-items:center;gap:6px"><span style="width:14px;height:14px;border:2px solid rgba(255,255,255,.4);border-top-color:#fff;border-radius:50%;display:inline-block;animation:spin .7s linear infinite"></span>Vinculando…</span>';
+  }
+  if (btnCancel) btnCancel.disabled = true;
   try {
     await writeToSheet('PAGOS', { ID_FACTURA: facId }, pagoId);
     await loadAllData();
@@ -5045,6 +5053,8 @@ async function _vincularPagoAFactura(pagoId, facId) {
     showToast('Pago vinculado a ' + facId);
     pagos();
   } catch(e) {
+    if (btnVinc)   { btnVinc.disabled = false; btnVinc.textContent = 'Vincular a ' + facId; }
+    if (btnCancel) btnCancel.disabled = false;
     showToast(e.message || 'Error al vincular pago', 'error');
   }
 }
