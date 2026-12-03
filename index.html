@@ -4550,6 +4550,23 @@ function _gmPreview() {
         .filter(x=>x.act);
       const _esPack = x => String(x.act?.ES_PACK||'').toUpperCase().startsWith('S') || /bono/i.test(sinTildes(x.act?.NOMBRE||''));
       const bonoX  = aluIns.find(_esPack);
+
+      // Pack virtual: alumno con AMBAS recogidas (temprana + tardía) → 50€ total, bloquea dto. hermano
+      const recIns  = aluIns.filter(x=>/recogida/i.test(sinTildes(x.act.NOMBRE||'')));
+      const hasTemp = recIns.some(x=>/temprana/i.test(sinTildes(x.act.NOMBRE||'')));
+      const hasTard = recIns.some(x=>/tard/i.test(sinTildes(x.act.NOMBRE||'')));
+      const virtualPackRec = !bonoX && hasTemp && hasTard;
+      if (virtualPackRec) {
+        const noRec = aluIns.filter(x=>!/recogida/i.test(sinTildes(x.act.NOMBRE||'')));
+        let raw = 50, post = 50;
+        for (const {ins,act} of noRec) {
+          const p = parseFloat(ins.PRECIO_ACORDADO||act.PRECIO||0);
+          const d = parseFloat(ins.DESCUENTO||0)/100;
+          raw += p; post += p*(1-d);
+        }
+        return { aluId, billable: [...recIns, ...noRec], hasBono: true, raw, post };
+      }
+
       const hayRec = aluIns.some(x=>/recogida/i.test(sinTildes(x.act.NOMBRE||'')));
       const billable = bonoX && hayRec ? [bonoX] : aluIns;
       let raw = 0, post = 0;
@@ -4708,15 +4725,36 @@ function _ofrecerWAConfirmPago(row) {
 }
 
 function _opcionesInscPago(aluId, selId, forceId, excludeId) {
+  const todas = DB.inscripciones.filter(i =>
+    String(i.ID_ALUMNO) === String(aluId) &&
+    (!excludeId || String(i.ID_INSCRIPCION) !== String(excludeId))
+  );
+  const activas = todas.filter(i => String(i.ESTADO||'').toUpperCase() === 'ACTIVA');
+  const bajas   = todas.filter(i => String(i.ESTADO||'').toUpperCase() !== 'ACTIVA');
+
+  // Detectar pack virtual: alumno tiene AMBAS recogidas (temprana + tardía) activas → 50€ total
+  const _actOf = i => DB.actividades.find(a => String(a.ID) === String(i.ID_ACTIVIDAD));
+  const recActivas = activas.filter(i => { const a=_actOf(i); return a && /recogida/i.test(sinTildes(a.NOMBRE||'')); });
+  const _hasVP = recActivas.some(i=>/temprana/i.test(sinTildes(_actOf(i)?.NOMBRE||''))) &&
+                 recActivas.some(i=>/tard/i.test(sinTildes(_actOf(i)?.NOMBRE||'')));
+  const packRecIds = _hasVP ? new Set(recActivas.map(i=>String(i.ID_INSCRIPCION))) : new Set();
+
   function _buildOpt(i, selId) {
     const act    = DB.actividades.find(a => String(a.ID) === String(i.ID_ACTIVIDAD));
     const nom    = act ? fmtActNombre(act) : (i.ID_ACTIVIDAD||'Actividad');
     const grp    = i.GRUPO ? ' Gr.'+i.GRUPO : '';
-    const bruto  = parseFloat(i.PRECIO_ACORDADO||0);
-    const dto    = parseFloat(i.DESCUENTO||0);
-    const descEur= Math.round(bruto * dto/100 * 100)/100;
-    const neto   = Math.round((bruto - descEur) * 100)/100;
-    const sel    = String(selId) === String(i.ID_INSCRIPCION) ? 'selected' : '';
+    let bruto, dto, descEur, neto, label;
+    if (packRecIds.has(String(i.ID_INSCRIPCION))) {
+      bruto = 25; dto = 0; descEur = 0; neto = 25;
+      label = `${nom}${grp} — ${fmtEur(25)} (pack recogida)`;
+    } else {
+      bruto  = parseFloat(i.PRECIO_ACORDADO||0);
+      dto    = parseFloat(i.DESCUENTO||0);
+      descEur= Math.round(bruto * dto/100 * 100)/100;
+      neto   = Math.round((bruto - descEur) * 100)/100;
+      label  = `${nom}${grp} — ${fmtEur(neto)}${dto?` (${dto}% dto.)`:''}${i.TIPO_PRECIO==='PAGO_ÚNICO'?' · pago único':''}`;
+    }
+    const sel = String(selId) === String(i.ID_INSCRIPCION) ? 'selected' : '';
     return `<option value="${esc(i.ID_INSCRIPCION)}" ${sel}
       data-linea="${esc(i.LINEA||'')}"
       data-servicio="${esc(nom+grp)}"
@@ -4724,15 +4762,8 @@ function _opcionesInscPago(aluId, selId, forceId, excludeId) {
       data-desc="${descEur.toFixed(2)}"
       data-neto="${neto.toFixed(2)}"
       data-cliente="${esc(i.ID_CLIENTE||'')}"
-    >${esc(nom+grp)} — ${fmtEur(neto)}${dto?` (${dto}% dto.)`:''}${i.TIPO_PRECIO==='PAGO_ÚNICO'?' · pago único':''}</option>`;
+    >${esc(label)}</option>`;
   }
-
-  const todas = DB.inscripciones.filter(i =>
-    String(i.ID_ALUMNO) === String(aluId) &&
-    (!excludeId || String(i.ID_INSCRIPCION) !== String(excludeId))
-  );
-  const activas = todas.filter(i => String(i.ESTADO||'').toUpperCase() === 'ACTIVA');
-  const bajas   = todas.filter(i => String(i.ESTADO||'').toUpperCase() !== 'ACTIVA');
 
   const optsActivas = activas.map(i => _buildOpt(i, selId)).join('');
 
