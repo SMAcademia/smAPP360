@@ -10396,6 +10396,7 @@ function asistenciasExtra() {
   const esMonitor = currentUser?.rol === 'MONITOR';
   const actividades = DB.actividades.filter(a =>
     esExtraescolar(a.LINEA) && String(a.ACTIVA||'').toUpperCase().startsWith('S') &&
+    !esBonoUsos(a.NOMBRE||'') &&
     (!esMonitor || _esMonitorDeAct(a, currentUser?.id))
   );
 
