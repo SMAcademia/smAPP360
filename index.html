@@ -9970,10 +9970,6 @@ function extraResumen() {
   const mesAntK  = new Date(hoy.getFullYear(), hoy.getMonth()-1, 1).toISOString().slice(0,7);
   const añoActK  = String(hoy.getFullYear());
   const colorTasa = t => t===null?'var(--text3)':t>=75?'var(--green)':t>=50?'var(--amber)':'var(--red)';
-  // Mes de referencia para asistencia: el más reciente con registros (fallback: mes anterior)
-  const mesesConAsist = [...new Set(DB.asistenciasExtra.map(a=>String(a.FECHA||'').slice(0,7)).filter(Boolean))].sort().reverse();
-  const mesAsistK = mesesConAsist[0] || mesAntK;
-  const mesAsistLabel = new Date(mesAsistK+'-15').toLocaleDateString('es-ES',{month:'long',year:'numeric'});
   // Actividades de custodia (recogida, temprana, tardía) — no aplica % asistencia
   const esCustodia = nom => { const n=sinTildes(nom||''); return n.includes('RECOGIDA')||n.includes('TEMPRANA')||n.includes('TARDIA'); };
 
