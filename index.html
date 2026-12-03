@@ -4548,7 +4548,8 @@ function _gmPreview() {
       const aluIns = data.inscs.filter(i=>String(i.ID_ALUMNO)===aluId)
         .map(i=>({ ins:i, act: DB.actividades.find(a=>String(a.ID)===String(i.ID_ACTIVIDAD)) }))
         .filter(x=>x.act);
-      const bonoX  = aluIns.find(x=>/bono/i.test(sinTildes(x.act.NOMBRE||'')));
+      const _esPack = x => String(x.act?.ES_PACK||'').toUpperCase().startsWith('S') || /bono/i.test(sinTildes(x.act?.NOMBRE||''));
+      const bonoX  = aluIns.find(_esPack);
       const hayRec = aluIns.some(x=>/recogida/i.test(sinTildes(x.act.NOMBRE||'')));
       const billable = bonoX && hayRec ? [bonoX] : aluIns;
       let raw = 0, post = 0;
@@ -4557,12 +4558,17 @@ function _gmPreview() {
         const d = parseFloat(ins.DESCUENTO||0)/100;
         raw += p; post += p*(1-d);
       }
-      return { aluId, billable, raw, post };
+      return { aluId, billable, hasBono: !!bonoX, raw, post };
     });
     perAlu.sort((a,b)=>b.post-a.post);
-    perAlu.forEach(({aluId,billable,raw,post},idx) => {
+    // Si cualquier hermano activo tiene un pack (bono), ninguno lleva descuento hermano
+    const familiaConBono = perAlu.some(x => !aluConPago.has(x.aluId) && x.hasBono);
+    let activeIdx = 0;
+    perAlu.forEach(({aluId,billable,raw,post}) => {
       if (aluConPago.has(aluId)) return; // ya tiene pago este mes
-      const hermPct  = idx > 0 ? 0.10 : 0;
+      const isHermano = activeIdx > 0 && !familiaConBono;
+      const hermPct   = isHermano ? 0.10 : 0;
+      activeIdx++;
       const final    = post*(1-hermPct);
       if (!final || final <= 0) return;
       const descEur  = raw-final;
@@ -4576,7 +4582,7 @@ function _gmPreview() {
       preview.push({
         familia: (cli.NOMBRE+' '+(cli.APELLIDOS||'')).trim(),
         alumno:  alu ? (alu.NOMBRE+' '+(alu.APELLIDOS||'')).trim() : aluId,
-        servicios, total: final, hermano: idx > 0
+        servicios, total: final, hermano: isHermano
       });
     });
   }
