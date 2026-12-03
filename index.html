@@ -187,6 +187,7 @@ tr:hover td{background:#f8f8f8}
 .toast.error{background:var(--red)}
 .toast.info{background:var(--blue)}
 @keyframes slideIn{from{transform:translateX(120%);opacity:0}to{transform:translateX(0);opacity:1}}
+@keyframes spin{to{transform:rotate(360deg)}}
 
 /* ── Empty state ────────────────────────────────────────────────────────── */
 .empty{text-align:center;padding:48px 20px;color:var(--text3)}
@@ -1237,10 +1238,7 @@ ${htmlBody}
 
 // Formatear fecha ISO a DD/MM/AAAA
 function sinTildes(s) { return String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toUpperCase(); }
-// Excepciones: ampaId cuyo nombre no coincide con el nombre del centro
-const _AMPA_CENTRO_ALIAS = {
-  ADARGOMA: ['ATLANTIDA', 'ADARGOMA'],
-};
+const _AMPA_CENTRO_ALIAS = {};
 // Comprueba si un centro pertenece al AMPA del usuario actual (o del ampaId dado).
 // Para nuevos centros basta con que el ampaId coincida como subcadena con el nombre del centro.
 function _centroAmpaMatch(centroStr, ampaId) {
@@ -1264,9 +1262,12 @@ function _mesNorm(m) {
   }
   return s;
 }
-function esFutbol(l)       { const u=sinTildes(l); return u.includes('FUTBOL'); }
-function esExtraescolar(l) { return sinTildes(l).includes('EXTRAESCOLAR'); }
+function esFutbol(l)        { const u=sinTildes(l); return u.includes('FUTBOL'); }
+function esExtraescolar(l)  { return sinTildes(l).includes('EXTRAESCOLAR'); }
+function esCentroEscolar(c) { return /^(CEIP|IES|CEPA|EEI|CEE|CPEPA|CRA|CPI|CIFP|EOI)\b/i.test((c||'').trim()); }
+function fmtActNombre(a)    { const c=(a.CENTRO||'').trim(); return (a.NOMBRE||'')+(esCentroEscolar(c)?(' · '+c):''); }
 function esBonoUsos(nombre, insc){ const n=sinTildes(nombre||''); const porNombre = n.includes('BONO'); const porObs = insc && /USOS:\d+/i.test(String(insc.OBSERVACIONES||'')); return porNombre || porObs; }
+function esDiaSueltoGenerico(nombre){ const n=sinTildes(nombre||''); return n.includes('DIA SUELTO'); }
 function bonoCapacidad(nombre){ const m=sinTildes(nombre||'').match(/(\d+)/); return m?parseInt(m[1]):10; }
 function bonoUsosCont(insc){ const m=String(insc.OBSERVACIONES||'').match(/USOS:(\d+)/i); return m?parseInt(m[1]):0; }
 // Entradas en FECHAS: "YYYY-MM-DD" (manual) o "YYYY-MM-DD:actId" (auto, para idempotencia por sesión)
@@ -1365,7 +1366,7 @@ function fmtHora(v) {
       if (d.getFullYear() <= 1900) {
         return String(d.getUTCHours()).padStart(2,'0') + ':' + String(d.getUTCMinutes()).padStart(2,'0');
       }
-      return d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Madrid' });
+      return d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit', timeZone: 'Atlantic/Canary' });
     }
   } catch(_) {}
   return s;
@@ -1663,14 +1664,29 @@ function guardarCliente(id) {
 // ══════════════════════════════════════════════════════════════════════════
 //  MÓDULO: ALUMNOS
 // ══════════════════════════════════════════════════════════════════════════
-function alumnos() {
+function alumnos(filtCentro) {
+  if (filtCentro !== undefined) _aluFiltCentro = filtCentro;
   document.getElementById('topbar-actions').innerHTML = '';
   topbarBtn('+ Nuevo alumno', () => modalAlumno());
   topbarBtn('↓ Exportar PDF', () => modalExportarAlumnosPDF(), 'btn-secondary');
 
-  const futbol = DB.alumnos.filter(a => esFutbol(a.LINEA||''));
-  const extra  = DB.alumnos.filter(a => esExtraescolar(a.LINEA||''));
-  const sinCat = DB.alumnos.filter(a => !esFutbol(a.LINEA||'') && !esExtraescolar(a.LINEA||''));
+  const todosCentros = [...new Set(DB.alumnos.map(a=>(a.CENTRO||'').trim()).filter(c=>c&&esCentroEscolar(c)))].sort((a,b)=>a.localeCompare(b,'es'));
+  const aluFiltrados = _aluFiltCentro
+    ? DB.alumnos.filter(a => (a.CENTRO||'').trim() === _aluFiltCentro)
+    : DB.alumnos;
+
+  const futbol = aluFiltrados.filter(a => esFutbol(a.LINEA||''));
+  const extra  = aluFiltrados.filter(a => esExtraescolar(a.LINEA||''));
+  const sinCat = aluFiltrados.filter(a => !esFutbol(a.LINEA||'') && !esExtraescolar(a.LINEA||''));
+  // Agrupar extraescolares por CENTRO
+  const centrosExtra = [...new Set(extra.map(a=>(a.CENTRO||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es'));
+  const extraSinCentro = extra.filter(a=>!(a.CENTRO||'').trim());
+
+  const chipStyle = (active) => `padding:5px 14px;border:1.5px solid ${active?'var(--accent)':'var(--border2)'};border-radius:20px;background:${active?'var(--accent)':'var(--bg2)'};color:${active?'#fff':'var(--text)'};cursor:pointer;font-size:12px;font-weight:${active?'600':'400'}`;
+  const centroChips = '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:4px">'
+    +'<button type="button" onclick="alumnos(\'\')" style="'+chipStyle(!_aluFiltCentro)+'">Todos</button>'
+    +todosCentros.map(c=>'<button type="button" onclick="alumnos(\''+c.replace(/'/g,"\\'")+'\')" style="'+chipStyle(_aluFiltCentro===c)+'">'+esc(c)+'</button>').join('')
+    +'</div>';
 
   const filaAlumno = (a, mostrarCentro) => {
     const cli = DB.clientes.find(c => String(c.ID_CLIENTE) === String(a.ID_CLIENTE));
@@ -1706,17 +1722,22 @@ function alumnos() {
       </div>`;
   };
 
-  const totalActivos = DB.alumnos.filter(a=>String(a.ACTIVO||'S').toUpperCase().startsWith('S')).length;
+  const totalActivos = aluFiltrados.filter(a=>String(a.ACTIVO||'S').toUpperCase().startsWith('S')).length;
   render(`
     <div style="display:grid;gap:16px">
+      <div class="card" style="padding:12px 20px">
+        <div style="font-size:12px;font-weight:600;margin-bottom:8px;color:var(--text3)">Filtrar por centro</div>
+        ${centroChips}
+      </div>
       <div class="kpis" style="margin-bottom:0">
-        <div class="kpi"><div class="kpi-n">${DB.alumnos.length}</div><div class="kpi-l">Total alumnos</div></div>
+        <div class="kpi"><div class="kpi-n">${aluFiltrados.length}</div><div class="kpi-l">Total alumnos</div></div>
         <div class="kpi"><div class="kpi-n" style="color:var(--green)">${totalActivos}</div><div class="kpi-l">Activos</div></div>
         <div class="kpi"><div class="kpi-n">${futbol.length}</div><div class="kpi-l">⚽ SM Fútbol</div></div>
         <div class="kpi"><div class="kpi-n">${extra.length}</div><div class="kpi-l">🎨 Extraescolares</div></div>
       </div>
       ${seccion('SM Fútbol','⚽',futbol,false)}
-      ${seccion('SM Extraescolares','🎨',extra,true)}
+      ${centrosExtra.map(c=>seccion('Extraescolares · '+c,'🎨',extra.filter(a=>(a.CENTRO||'').trim()===c),false)).join('')}
+      ${extraSinCentro.length ? seccion('Extraescolares · Sin centro','🎨',extraSinCentro,false) : ''}
       ${sinCat.length ? seccion('Sin categoría','📋',sinCat,false) : ''}
     </div>`);
 }
@@ -2135,11 +2156,17 @@ function modalActividad(a) {
           <option value="2" ${Number(a.NUM_GRUPOS)===2?'selected':''}>Grupo 2</option>
           <option value="3" ${Number(a.NUM_GRUPOS)===3?'selected':''}>Grupo 3</option>
         </select></div>
-      <div class="field"><label>Monitor asignado</label>
-        <select id="ac-monitor">
-          <option value="">— Sin asignar —</option>
-          ${(DB.personal||[]).filter(p=>['MONITOR','ENTRENADOR','ADMIN'].includes(String(p.ROL||'').toUpperCase())).map(p=>`<option value="${p.ID_MONITOR}" ${String(a.ID_MONITOR||'')===String(p.ID_MONITOR)?'selected':''}>${esc((p.NOMBRE+' '+(p.APELLIDOS||'')).trim())}</option>`).join('')}
-        </select></div>
+      <div class="field span2"><label>Monitores asignados</label>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px">
+          ${(()=>{
+            const actMonIds = String(a.ID_MONITOR||'').split(/[,;]/).map(s=>s.trim()).filter(Boolean);
+            return (DB.personal||[])
+              .filter(p=>['MONITOR','ENTRENADOR','ADMIN'].includes(String(p.ROL||'').toUpperCase()) && String(p.ACTIVO||'').toUpperCase().startsWith('S'))
+              .map(p=>`<label style="display:inline-flex;align-items:center;gap:5px;font-size:13px;cursor:pointer;padding:5px 10px;border:1.5px solid var(--border2);border-radius:6px">
+                <input type="checkbox" name="ac-monitor" value="${esc(String(p.ID_MONITOR))}" ${actMonIds.includes(String(p.ID_MONITOR))?'checked':''}> ${esc((p.NOMBRE+' '+(p.APELLIDOS||'')).trim())}
+              </label>`).join('');
+          })()}
+        </div></div>
       <div class="field span2"><label>Descripción</label>
         <textarea id="ac-desc">${esc(a.DESCRIPCION||'')}</textarea></div>
     </div>`,
@@ -2163,7 +2190,7 @@ function guardarActividad(id) {
     SUBVENCIONADA:document.getElementById('ac-subv').value,
     ACTIVA:       document.getElementById('ac-activa').value,
     DESCRIPCION:  document.getElementById('ac-desc').value.trim(),
-    ID_MONITOR:   document.getElementById('ac-monitor').value,
+    ID_MONITOR:   [...document.querySelectorAll('input[name=ac-monitor]:checked')].map(cb=>cb.value).join(';'),
   };
 
   const seDesactiva = id && !String(row.ACTIVA||'').toUpperCase().startsWith('S');
@@ -2275,7 +2302,7 @@ function preinscripciones() {
 }
 
 function modalNuevaPreinscripcion() {
-  const actOpts = DB.actividades.map(a=>`<option value="${esc(a.NOMBRE||a.ID)}">${esc(a.NOMBRE||a.ID)}</option>`).join('');
+  const actOpts = DB.actividades.map(a=>`<option value="${esc(a.NOMBRE||a.ID)}">${esc(fmtActNombre(a)||a.ID)}</option>`).join('');
   const cursoOpts = ['INFANTIL 3 AÑOS','INFANTIL 4 AÑOS','INFANTIL 5 AÑOS','1º PRIMARIA','2º PRIMARIA','3º PRIMARIA','4º PRIMARIA','5º PRIMARIA','6º PRIMARIA','1º ESO','2º ESO','3º ESO','4º ESO','AULA ENCLAVE']
     .map(c=>`<option value="${c}">${c}</option>`).join('');
   openModal('Nueva preinscripción manual', `
@@ -2601,7 +2628,7 @@ function _infoActividad(act) {
 function _insActEntryHtml(idx, i, locked) {
   i = i || {};
   const opsAct = DB.actividades.filter(a => String(a.ACTIVA||'').toUpperCase().startsWith('S'))
-    .map(a => `<option value="${a.ID}" ${String(i.ID_ACTIVIDAD)===String(a.ID)?'selected':''}>${esc(a.NOMBRE)}${a.DIAS_SEMANA?' ('+fmtDias(a.DIAS_SEMANA)+')':''}</option>`).join('');
+    .map(a => `<option value="${a.ID}" ${String(i.ID_ACTIVIDAD)===String(a.ID)?'selected':''}>${esc(fmtActNombre(a))}${a.DIAS_SEMANA?' ('+fmtDias(a.DIAS_SEMANA)+')':''}</option>`).join('');
   const actSel = i.ID_ACTIVIDAD ? DB.actividades.find(a => String(a.ID) === String(i.ID_ACTIVIDAD)) : null;
   const diasActRaw = actSel?.DIAS_SEMANA ? String(actSel.DIAS_SEMANA).split(',').map(d=>d.trim()).filter(Boolean) : [];
   const diasIns = diasInscripcion(i);
@@ -2809,7 +2836,7 @@ function modalCambioActividad(aluId, inscId) {
       data-grupo="${esc(i.GRUPO||'')}"
       data-linea="${esc(i.LINEA||'')}"
       ${String(i.ID_INSCRIPCION) === String(inscActual?.ID_INSCRIPCION) ? 'selected' : ''}
-    >${esc(act?.NOMBRE || i.ID_ACTIVIDAD)} ${i.GRUPO ? '· Gr.' + i.GRUPO : ''} — ${fmtEur(i.PRECIO_ACORDADO)}</option>`;
+    >${esc(act ? fmtActNombre(act) : i.ID_ACTIVIDAD)} ${i.GRUPO ? '· Gr.' + i.GRUPO : ''} — ${fmtEur(i.PRECIO_ACORDADO)}</option>`;
   }).join('');
 
   // Actividades activas, preferentemente de la misma línea
@@ -2825,7 +2852,7 @@ function modalCambioActividad(aluId, inscId) {
     `<option value="${esc(String(a.ID))}"
       data-precio="${parseFloat(a.PRECIO||0).toFixed(2)}"
       data-linea="${esc(a.LINEA||'')}"
-    >${esc(a.NOMBRE)}${a.LINEA && a.LINEA !== lineaRef ? ' [' + esc(a.LINEA) + ']' : ''}</option>`
+    >${esc(fmtActNombre(a))}${a.LINEA && a.LINEA !== lineaRef ? ' [' + esc(a.LINEA) + ']' : ''}</option>`
   ).join('');
 
   const precioInit = parseFloat(inscActual?.PRECIO_ACORDADO || 0).toFixed(2);
@@ -3063,7 +3090,7 @@ let _rcActCount = {};
 function _rcActEntryHtml(aluIdx, actIdx) {
   const opsAct = DB.actividades
     .filter(a => String(a.ACTIVA||'').toUpperCase().startsWith('S'))
-    .map(a => '<option value="' + a.ID + '">' + esc(a.NOMBRE) + '</option>').join('');
+    .map(a => '<option value="' + a.ID + '">' + esc(fmtActNombre(a)) + '</option>').join('');
   return '<div class="ins-act-entry" data-alu="' + aluIdx + '" data-act="' + actIdx + '" style="border:1px solid var(--border2);border-radius:8px;padding:10px;margin-bottom:6px;position:relative">'
     + '<button type="button" onclick="quitarRcAct(' + aluIdx + ',' + actIdx + ')" style="position:absolute;top:6px;right:6px;background:none;border:none;cursor:pointer;font-size:16px;color:var(--text3)">×</button>'
     + '<div style="display:grid;grid-template-columns:1fr 85px 85px;gap:8px;align-items:end;padding-right:24px">'
@@ -3405,7 +3432,7 @@ async function guardarRegistroCompleto() {
 // ══════════════════════════════════════════════════════════════════════════
 //  MÓDULO: COMUNICACIÓN
 // ══════════════════════════════════════════════════════════════════════════
-let _comFiltros = { linea: 'EXTRAESCOLARES', actIds: new Set(), mes: '' };
+let _comFiltros = { linea: 'EXTRAESCOLARES', actIds: new Set(), mes: '', centro: '' };
 let _comTipo      = 'COBRO';
 let _comNota      = '';
 let _comMsgCustom = null;
@@ -3458,11 +3485,11 @@ function _comInscExtrasAlu(aluId) {
   const seen = new Set();
   return DB.inscripciones
     .filter(i => String(i.ID_ALUMNO) === String(aluId)
-              && String(i.ESTADO||'').toUpperCase() === 'ACTIVA'
-              && esExtraescolar(i.LINEA||''))
+              && String(i.ESTADO||'').toUpperCase() === 'ACTIVA')
     .map(i => {
       const a = DB.actividades.find(x => String(x.ID) === String(i.ID_ACTIVIDAD));
       if (!a || seen.has(a.ID)) return null;
+      if (!esExtraescolar(a.LINEA||i.LINEA||'')) return null;
       if (_COM_OCULTAR_RE.test(a.NOMBRE||'')) return null;
       seen.add(a.ID);
       const diasRaw = String(a.DIAS_SEMANA||i.DIAS_SEMANA||'');
@@ -3477,11 +3504,10 @@ function _comInscAmpaAlu(aluId) {
   const seen = new Set();
   return DB.inscripciones
     .filter(i => String(i.ID_ALUMNO) === String(aluId)
-              && String(i.ESTADO||'').toUpperCase() === 'ACTIVA'
-              && esExtraescolar(i.LINEA||''))
+              && String(i.ESTADO||'').toUpperCase() === 'ACTIVA')
     .map(i => {
       const a = DB.actividades.find(x => String(x.ID) === String(i.ID_ACTIVIDAD));
-      if (!a || seen.has(a.ID) || _COM_SVC_RE.test(a.NOMBRE||'')) return null;
+      if (!a || seen.has(a.ID) || !esExtraescolar(a.LINEA||i.LINEA||'') || _COM_SVC_RE.test(a.NOMBRE||'')) return null;
       seen.add(a.ID);
       const diasRaw = String(a.DIAS_SEMANA||i.DIAS_SEMANA||'');
       return { nombre: a.NOMBRE, dias: fmtDias(diasRaw), diasRaw, horario: String(i.HORARIO||'').trim() };
@@ -3494,6 +3520,26 @@ function _comTieneMadrugadora(aluId) {
     String(i.ESTADO||'').toUpperCase() === 'ACTIVA' &&
     _COM_TEMPRANA_RE.test(DB.actividades.find(a => String(a.ID) === String(i.ID_ACTIVIDAD))?.NOMBRE||'')
   );
+}
+function _atlInscInfo(aluId) {
+  // Inscripciones activas extraescolares del alumno en CEIP ATLÁNTIDA (incluye servicios para detectar pack)
+  // Usamos LINEA de la actividad como fallback porque las inscripciones de Atlántida pueden tenerlo vacío
+  const ins = DB.inscripciones
+    .filter(i => String(i.ID_ALUMNO) === String(aluId)
+               && String(i.ESTADO||'').toUpperCase() === 'ACTIVA')
+    .map(i => { const act = DB.actividades.find(a => String(a.ID) === String(i.ID_ACTIVIDAD));
+                return act && (act.CENTRO||'').trim().toUpperCase() === 'CEIP ATLÁNTIDA' ? {ins:i,act} : null; })
+    .filter(Boolean)
+    .filter(x => !esBonoUsos(x.act.NOMBRE||''));
+  if (!ins.length) return null;
+  const pack = _atlPack(ins);
+  if (pack) return { esPack: true, nombre: pack.nombre, precio: pack.precio };
+  // Sin pack: precios individuales (servicios como Recogida Temprana los gestiona _comTieneMadrugadora)
+  const lines = ins.filter(x => !_COM_SVC_RE.test(x.act.NOMBRE||'')).map(({ins:i,act}) => ({
+    nombre: act.NOMBRE,
+    precio: +(parseFloat(i.PRECIO_ACORDADO||act.PRECIO||0) * (1 - parseFloat(i.DESCUENTO||0)/100)).toFixed(2)
+  }));
+  return { esPack: false, lines };
 }
 
 function _horariosSolapan(h1, h2) {
@@ -3541,9 +3587,23 @@ function _comMesActual() {
 
 function _renderCom() {
   const cfg = _COM_TIPOS[_comTipo] || _COM_TIPOS.COBRO;
+  const centrosDisp = [...new Set(DB.alumnos.map(a=>(a.CENTRO||'').trim()).filter(c=>c&&esCentroEscolar(c)))].sort((a,b)=>a.localeCompare(b,'es'));
+
+  // IDs de actividades con al menos una inscripción activa en el centro seleccionado
+  const actIdsEnCentro = _comFiltros.centro
+    ? new Set(DB.inscripciones
+        .filter(i => String(i.ESTADO||'').toUpperCase() === 'ACTIVA')
+        .filter(i => {
+          const alu = DB.alumnos.find(a => String(a.ID_ALUMNO) === String(i.ID_ALUMNO));
+          return alu && (alu.CENTRO||'').trim() === _comFiltros.centro;
+        })
+        .map(i => String(i.ID_ACTIVIDAD)))
+    : null;
+
   const actsLinea = DB.actividades.filter(a =>
     (!_comFiltros.linea || (_comFiltros.linea==='EXTRAESCOLARES'&&esExtraescolar(a.LINEA||'')) || (_comFiltros.linea==='FUTBOL'&&esFutbol(a.LINEA||'')))
     && String(a.ACTIVA||'').toUpperCase().startsWith('S')
+    && (!actIdsEnCentro || actIdsEnCentro.has(String(a.ID)))
   );
 
   const meses = [...new Set(DB.pagos.map(p=>String(p.MES||'')).filter(Boolean))].sort().reverse();
@@ -3609,13 +3669,18 @@ function _renderCom() {
         +'<textarea rows="2" style="width:100%;font-size:12px;resize:vertical" placeholder="Ej: La actividad del miércoles 10 queda suspendida por obras..." oninput="_comNota=this.value;_renderCom()" >'+esc(_comNota)+'</textarea></div>'
       : '')
     +'</div>'
-    // — Filtros de línea y actividades
-    +'<div style="display:grid;grid-template-columns:180px 1fr;gap:16px;align-items:start">'
+    // — Filtros de línea, centro y actividades
+    +'<div style="display:grid;grid-template-columns:170px 170px 1fr;gap:16px;align-items:start">'
     +'<div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:6px">Línea</label>'
     +'<select style="width:100%" onchange="_comSetLinea(this.value)">'
     +'<option value="EXTRAESCOLARES"'+(_comFiltros.linea==='EXTRAESCOLARES'?' selected':'')+'>🎒 Extraescolares</option>'
     +'<option value="FUTBOL"'+(_comFiltros.linea==='FUTBOL'?' selected':'')+'>⚽ SM Fútbol</option>'
     +'<option value=""'+(!_comFiltros.linea?' selected':'')+'>Todas</option>'
+    +'</select></div>'
+    +'<div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:6px">Centro</label>'
+    +'<select style="width:100%" onchange="_comSetCentro(this.value)">'
+    +'<option value=""'+(!_comFiltros.centro?' selected':'')+'>Todos los centros</option>'
+    +centrosDisp.map(c=>'<option value="'+esc(c)+'"'+(c===_comFiltros.centro?' selected':'')+'>'+esc(c)+'</option>').join('')
     +'</select></div>'
     +'<div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:6px">Actividades <span style="font-weight:400;color:var(--text3)">(ninguna = todas)</span></label>'
     +'<div style="display:flex;flex-wrap:wrap;gap:6px">'+(chipsHtml||'<span style="font-size:12px;color:var(--text3)">Sin actividades</span>')+'</div></div>'
@@ -3694,8 +3759,9 @@ function _renderContactosAmpa() {
     +'</div>';
 }
 
-function _comSetLinea(v) { _comFiltros.linea = v; _comFiltros.actIds = new Set(); _renderCom(); }
-function _comSetMes(v)   { _comFiltros.mes   = v; _renderCom(); }
+function _comSetLinea(v)   { _comFiltros.linea = v; _comFiltros.actIds = new Set(); _renderCom(); }
+function _comSetMes(v)     { _comFiltros.mes   = v; _renderCom(); }
+function _comSetCentro(v)  { _comFiltros.centro = v; _comFiltros.actIds = new Set(); _renderCom(); }
 function _comSetTipo(v)  { _comTipo = v; _comNota = ''; _comMsgCustom = null; _renderCom(); }
 function _comToggleAct(id) {
   if (_comFiltros.actIds.has(id)) _comFiltros.actIds.delete(id); else _comFiltros.actIds.add(id);
@@ -3712,6 +3778,7 @@ function _comFamiliasBonoRenovar() {
     const act = DB.actividades.find(a=>String(a.ID)===String(ins.ID_ACTIVIDAD));
     const alu = DB.alumnos.find(a=>String(a.ID_ALUMNO)===String(ins.ID_ALUMNO));
     if (!alu || !act) return null;
+    if (_comFiltros.centro && (alu.CENTRO||'').trim() !== _comFiltros.centro) return null;
     const cli = DB.clientes.find(c=>String(c.ID_CLIENTE)===String(alu.ID_CLIENTE));
     if (!cli) return null;
     const cap  = bonoCapacidad(act.NOMBRE||'');
@@ -3749,6 +3816,7 @@ function _comTodasFamilias() {
   for (const ins of inscsRel) {
     const alu = DB.alumnos.find(a=>String(a.ID_ALUMNO)===String(ins.ID_ALUMNO));
     if (!alu) continue;
+    if (_comFiltros.centro && (alu.CENTRO||'').trim() !== _comFiltros.centro) continue;
     const cliId = String(alu.ID_CLIENTE);
     if (!byCliente[cliId]) byCliente[cliId] = { aluIds: new Set(), inscs: [] };
     byCliente[cliId].aluIds.add(String(alu.ID_ALUMNO));
@@ -3786,6 +3854,7 @@ function _comFamilias() {
   for (const ins of inscsRel) {
     const alu = DB.alumnos.find(a=>String(a.ID_ALUMNO)===String(ins.ID_ALUMNO));
     if (!alu) continue;
+    if (_comFiltros.centro && (alu.CENTRO||'').trim() !== _comFiltros.centro) continue;
     const cliId = String(alu.ID_CLIENTE);
     if (!byCliente[cliId]) byCliente[cliId] = { aluIds: new Set(), inscs: [] };
     byCliente[cliId].aluIds.add(String(alu.ID_ALUMNO));
@@ -3941,27 +4010,57 @@ function _comMsgWA(f) {
       const alus = f.alumnos || [];
       let bloques = '';
       let totalAmpa = 0, totalMad = 0;
-      let hayConflictos = false, alguienAmpa = false, alguienMad = false;
+      let hayConflictos = false, alguienAmpa = false, alguienMad = false, alguienAtl = false;
       alus.forEach((alu, aluIdx) => {
-        const nomAlu      = `${alu.NOMBRE||''} ${alu.APELLIDOS||''}`.trim();
-        const curso       = alu.CURSO || '—';
-        const actsAll     = _comInscExtrasAlu(alu.ID_ALUMNO);
-        const actsAmpa    = _comInscAmpaAlu(alu.ID_ALUMNO);
-        const tieneMad    = _comTieneMadrugadora(alu.ID_ALUMNO);
-        const cuotaAmpa   = _ampaCuota(actsAmpa);
-        const madBase     = tieneMad ? 27 : 0;
-        const esHermano   = aluIdx > 0 && madBase > 0;
-        const cuotaMad    = esHermano ? +(madBase * 0.9).toFixed(2) : madBase;
-        const confls      = _detectarConflictos(alu.ID_ALUMNO);
-        totalAmpa += cuotaAmpa; totalMad += cuotaMad;
-        if (cuotaAmpa) alguienAmpa = true;
-        if (tieneMad)  alguienMad  = true;
+        const nomAlu  = `${alu.NOMBRE||''} ${alu.APELLIDOS||''}`.trim();
+        const curso   = alu.CURSO || '—';
+        const actsAll = _comInscExtrasAlu(alu.ID_ALUMNO);
+        const atlInfo = _atlInscInfo(alu.ID_ALUMNO);
+        const confls  = _detectarConflictos(alu.ID_ALUMNO);
+        // Detectar ATLÁNTIDA por el centro del alumno (más fiable que el centro de la actividad)
+        if (sinTildes(alu.CENTRO||'').trim().toUpperCase().includes('ATLANTIDA')) alguienAtl = true;
         bloques += `👦 *${esc(nomAlu)}* — ${esc(curso)}\n`;
         bloques += actsAll.map(a => `   • ${esc(a.nombre)}${a.dias?' ('+esc(a.dias)+')':''}`).join('\n') + (actsAll.length ? '\n' : '   _Sin actividades registradas_\n');
-        if (cuotaAmpa) bloques += `   💰 Actividades AMPA: *${cuotaAmpa}€/mes*\n`;
-        if (madBase) bloques += esHermano
-          ? `   💰 Recogida Temprana: *${cuotaMad}€/mes* _(dto. 10% hermano/a, antes ${madBase}€)_\n`
-          : `   💰 Recogida Temprana: *${cuotaMad}€/mes*\n`;
+        if (atlInfo && atlInfo.esPack) {
+          // CEIP ATLÁNTIDA con pack: una sola línea
+          bloques += `   💰 ${esc(atlInfo.nombre)}: *${atlInfo.precio}€/mes*\n`;
+          totalAmpa += atlInfo.precio; alguienAmpa = true; alguienAtl = true;
+        } else if (atlInfo) {
+          // CEIP ATLÁNTIDA sin pack: precio real por actividad
+          alguienAtl = true;
+          atlInfo.lines.forEach(line => {
+            const esHerm = aluIdx > 0;
+            const precio = esHerm ? +(line.precio * 0.9).toFixed(2) : line.precio;
+            const nota   = (esHerm && precio !== line.precio) ? ` _(dto. 10% hermano/a, antes ${line.precio}€)_` : '';
+            bloques += `   💰 ${esc(line.nombre)}: *${precio}€/mes*${nota}\n`;
+            totalAmpa += precio; alguienAmpa = true;
+          });
+          // Recogida Temprana: SM Academia (igual que siempre)
+          const tieneMad = _comTieneMadrugadora(alu.ID_ALUMNO);
+          const madBase  = tieneMad ? 27 : 0;
+          const esHerm   = aluIdx > 0 && madBase > 0;
+          const cuotaMad = esHerm ? +(madBase * 0.9).toFixed(2) : madBase;
+          totalMad += cuotaMad;
+          if (tieneMad) alguienMad = true;
+          if (madBase) bloques += esHerm
+            ? `   💰 Recogida Temprana: *${cuotaMad}€/mes* _(dto. 10% hermano/a, antes ${madBase}€)_\n`
+            : `   💰 Recogida Temprana: *${cuotaMad}€/mes*\n`;
+        } else {
+          // CEIP ESCALERITAS u otro: cuota AMPA por días (comportamiento original)
+          const actsAmpa  = _comInscAmpaAlu(alu.ID_ALUMNO);
+          const tieneMad  = _comTieneMadrugadora(alu.ID_ALUMNO);
+          const cuotaAmpa = _ampaCuota(actsAmpa);
+          const madBase   = tieneMad ? 27 : 0;
+          const esHermano = aluIdx > 0 && madBase > 0;
+          const cuotaMad  = esHermano ? +(madBase * 0.9).toFixed(2) : madBase;
+          totalAmpa += cuotaAmpa; totalMad += cuotaMad;
+          if (cuotaAmpa) alguienAmpa = true;
+          if (tieneMad)  alguienMad  = true;
+          if (cuotaAmpa) bloques += `   💰 Actividades AMPA: *${cuotaAmpa}€/mes*\n`;
+          if (madBase) bloques += esHermano
+            ? `   💰 Recogida Temprana: *${cuotaMad}€/mes* _(dto. 10% hermano/a, antes ${madBase}€)_\n`
+            : `   💰 Recogida Temprana: *${cuotaMad}€/mes*\n`;
+        }
         if (confls.length) {
           hayConflictos = true;
           bloques += confls.map(c => `   ⚠️ _${esc(c.a)} y ${esc(c.b)} coinciden el ${esc(c.dias)}${c.hora?' ('+esc(c.hora)+')':''}_`).join('\n') + '\n';
@@ -3975,17 +4074,23 @@ function _comMsgWA(f) {
           +(totalAmpa && totalMad ? ' ('+fmtE(totalAmpa)+' AMPA + '+fmtE(totalMad)+' Recogida Temprana)' : '')
           +'\n\n'
         : '';
-      const pagoAmpa = alguienAmpa
-        ? '─────────────────────\n'
-          +'💳 *Pago actividades extraescolares (AMPA):*\n'
-          +'🏦 Transferencia bancaria\n'
-          +'   '+_COM_IBAN_AMPA+'\n'
-          +'📝 Concepto *OBLIGATORIO:* Nombre y apellidos + curso\n'
-          +'   _Ej: Juan Pérez - 4º Primaria_\n'
-          +(alus.length > 1 ? '_Una transferencia por alumno._\n' : '')
-          +'\n'
+      const pagoAmpa = (alguienAmpa || (alguienAtl && alguienMad))
+        ? alguienAtl
+          ? '─────────────────────\n'
+            +'💳 *Pago actividades (SM Academia):*\n'
+            +'🏦 Transferencia: '+_COM_IBAN+'\n'
+            +'   o Bizum: 📲 '+_COM_BIZUM+'\n'
+            +'📝 Concepto: Nombre y apellidos + curso\n\n'
+          : '─────────────────────\n'
+            +'💳 *Pago actividades extraescolares (AMPA):*\n'
+            +'🏦 Transferencia bancaria\n'
+            +'   '+_COM_IBAN_AMPA+'\n'
+            +'📝 Concepto *OBLIGATORIO:* Nombre y apellidos + curso\n'
+            +'   _Ej: Juan Pérez - 4º Primaria_\n'
+            +(alus.length > 1 ? '_Una transferencia por alumno._\n' : '')
+            +'\n'
         : '';
-      const pagoMad = alguienMad
+      const pagoMad = alguienMad && !alguienAtl
         ? '─────────────────────\n'
           +'💳 *Pago Recogida Temprana (SM Academia):*\n'
           +'🏦 Transferencia: '+_COM_IBAN+'\n'
@@ -4087,27 +4192,52 @@ function _comMsgEmail(f) {
       const alus = f.alumnos || [];
       let bloques = '';
       let totalAmpa = 0, totalMad = 0;
-      let hayConflictos = false, alguienAmpa = false, alguienMad = false;
+      let hayConflictos = false, alguienAmpa = false, alguienMad = false, alguienAtl = false;
       alus.forEach((alu, aluIdx) => {
-        const nomAlu      = `${alu.NOMBRE||''} ${alu.APELLIDOS||''}`.trim();
-        const curso       = alu.CURSO || '—';
-        const actsAll     = _comInscExtrasAlu(alu.ID_ALUMNO);
-        const actsAmpa    = _comInscAmpaAlu(alu.ID_ALUMNO);
-        const tieneMad    = _comTieneMadrugadora(alu.ID_ALUMNO);
-        const cuotaAmpa   = _ampaCuota(actsAmpa);
-        const madBase     = tieneMad ? 27 : 0;
-        const esHermano   = aluIdx > 0 && madBase > 0;
-        const cuotaMad    = esHermano ? +(madBase * 0.9).toFixed(2) : madBase;
-        const confls      = _detectarConflictos(alu.ID_ALUMNO);
-        totalAmpa += cuotaAmpa; totalMad += cuotaMad;
-        if (cuotaAmpa) alguienAmpa = true;
-        if (tieneMad)  alguienMad  = true;
+        const nomAlu  = `${alu.NOMBRE||''} ${alu.APELLIDOS||''}`.trim();
+        const curso   = alu.CURSO || '—';
+        const actsAll = _comInscExtrasAlu(alu.ID_ALUMNO);
+        const atlInfo = _atlInscInfo(alu.ID_ALUMNO);
+        const confls  = _detectarConflictos(alu.ID_ALUMNO);
+        if (sinTildes(alu.CENTRO||'').trim().toUpperCase().includes('ATLANTIDA')) alguienAtl = true;
         bloques += `${nomAlu} — ${curso}\n`;
         bloques += actsAll.map(a => `  • ${a.nombre}${a.dias?' ('+a.dias+')':''}`).join('\n') + (actsAll.length ? '\n' : '  Sin actividades registradas\n');
-        if (cuotaAmpa) bloques += `  Actividades AMPA: ${cuotaAmpa}€/mes\n`;
-        if (madBase) bloques += esHermano
-          ? `  Recogida Temprana: ${cuotaMad}€/mes (dto. 10% hermano/a, antes ${madBase}€)\n`
-          : `  Recogida Temprana: ${cuotaMad}€/mes\n`;
+        if (atlInfo && atlInfo.esPack) {
+          bloques += `  ${atlInfo.nombre}: ${atlInfo.precio}€/mes\n`;
+          totalAmpa += atlInfo.precio; alguienAmpa = true; alguienAtl = true;
+        } else if (atlInfo) {
+          alguienAtl = true;
+          atlInfo.lines.forEach(line => {
+            const esHerm = aluIdx > 0;
+            const precio = esHerm ? +(line.precio * 0.9).toFixed(2) : line.precio;
+            const nota   = (esHerm && precio !== line.precio) ? ` (dto. 10% hermano/a, antes ${line.precio}€)` : '';
+            bloques += `  ${line.nombre}: ${precio}€/mes${nota}\n`;
+            totalAmpa += precio; alguienAmpa = true;
+          });
+          const tieneMad = _comTieneMadrugadora(alu.ID_ALUMNO);
+          const madBase  = tieneMad ? 27 : 0;
+          const esHerm   = aluIdx > 0 && madBase > 0;
+          const cuotaMad = esHerm ? +(madBase * 0.9).toFixed(2) : madBase;
+          totalMad += cuotaMad;
+          if (tieneMad) alguienMad = true;
+          if (madBase) bloques += esHerm
+            ? `  Recogida Temprana: ${cuotaMad}€/mes (dto. 10% hermano/a, antes ${madBase}€)\n`
+            : `  Recogida Temprana: ${cuotaMad}€/mes\n`;
+        } else {
+          const actsAmpa  = _comInscAmpaAlu(alu.ID_ALUMNO);
+          const tieneMad  = _comTieneMadrugadora(alu.ID_ALUMNO);
+          const cuotaAmpa = _ampaCuota(actsAmpa);
+          const madBase   = tieneMad ? 27 : 0;
+          const esHermano = aluIdx > 0 && madBase > 0;
+          const cuotaMad  = esHermano ? +(madBase * 0.9).toFixed(2) : madBase;
+          totalAmpa += cuotaAmpa; totalMad += cuotaMad;
+          if (cuotaAmpa) alguienAmpa = true;
+          if (tieneMad)  alguienMad  = true;
+          if (cuotaAmpa) bloques += `  Actividades AMPA: ${cuotaAmpa}€/mes\n`;
+          if (madBase) bloques += esHermano
+            ? `  Recogida Temprana: ${cuotaMad}€/mes (dto. 10% hermano/a, antes ${madBase}€)\n`
+            : `  Recogida Temprana: ${cuotaMad}€/mes\n`;
+        }
         if (confls.length) {
           hayConflictos = true;
           bloques += confls.map(c => `  ⚠️ AVISO: ${c.a} y ${c.b} coinciden el ${c.dias}${c.hora?' ('+c.hora+')':''}`).join('\n') + '\n';
@@ -4122,15 +4252,20 @@ function _comMsgEmail(f) {
           +'\n\n'
         : '';
       const pagoAmpa = alguienAmpa
-        ? '── PAGO ACTIVIDADES EXTRAESCOLARES (AMPA) ──\n'
-          +'Transferencia bancaria:\n'
-          +'  IBAN: '+_COM_IBAN_AMPA+'\n'
-          +'  Concepto OBLIGATORIO: Nombre y apellidos + curso\n'
-          +'  Ejemplo: Juan Pérez - 4º Primaria\n'
-          +(alus.length > 1 ? '  (Una transferencia por alumno)\n' : '')
-          +'\n'
+        ? alguienAtl
+          ? '── PAGO ACTIVIDADES (SM ACADEMIA) ──\n'
+            +'Transferencia: '+_COM_IBAN+'\n'
+            +'o Bizum: '+_COM_BIZUM+'\n'
+            +'Concepto: Nombre y apellidos + curso\n\n'
+          : '── PAGO ACTIVIDADES EXTRAESCOLARES (AMPA) ──\n'
+            +'Transferencia bancaria:\n'
+            +'  IBAN: '+_COM_IBAN_AMPA+'\n'
+            +'  Concepto OBLIGATORIO: Nombre y apellidos + curso\n'
+            +'  Ejemplo: Juan Pérez - 4º Primaria\n'
+            +(alus.length > 1 ? '  (Una transferencia por alumno)\n' : '')
+            +'\n'
         : '';
-      const pagoMad = alguienMad
+      const pagoMad = alguienMad && !alguienAtl
         ? '── PAGO RECOGIDA TEMPRANA (SM ACADEMIA) ──\n'
           +'Transferencia: '+_COM_IBAN+'\n'
           +'o Bizum: '+_COM_BIZUM+'\n'
@@ -4191,14 +4326,11 @@ function _comMsgEjemplo() {
       +'👦 *[Alumno]* — [Curso]\n'
       +'   • [Actividad 1]\n'
       +'   • [Actividad 2]\n'
-      +'   💰 Cuota mensual: *20€*\n\n'
+      +'   💰 Cuota mensual: *XX€/mes*\n\n'
       +'─────────────────────\n'
-      +'💳 *Datos de pago (cuota mensual AMPA):*\n'
-      +'🏦 Transferencia bancaria\n'
-      +'   '+_COM_IBAN_AMPA+'\n'
-      +'📝 Concepto *OBLIGATORIO:*\n'
-      +'   Nombre y apellidos del alumno/a + curso\n'
-      +'   _Ej: Juan Pérez - 4º Primaria_\n\n'
+      +'💳 *Datos de pago:*\n'
+      +'🏦 Los datos varían según el centro del alumno/a.\n'
+      +'   _Selecciona una familia para ver el mensaje real._\n\n'
       +'⏰ Plazo: del 1 al 10 de cada mes.\n\n'
       +'¡Gracias! 🙏\nSM Academia · 📲 '+_COM_BIZUM;
   }
@@ -4404,17 +4536,20 @@ function _gmPreview() {
     if (!cli) continue;
     const aluIds = [...data.aluIds];
     const mesFiltroNorm = _mesNorm(_gmMes);
-    const yaTiene = DB.pagos.some(p => {
-      const esCli = String(p.ID_CLIENTE)===cliId || aluIds.includes(String(p.ID_ALUMNO));
-      const noAnulado = !['ANULADO','ANULADA'].includes(String(p.ESTADO||'').toUpperCase());
-      return esCli && _mesNorm(p.MES)===mesFiltroNorm && noAnulado;
-    });
-    if (yaTiene) continue;
+    // Per-alumno duplicate check: skip only the alumno that already has a pago, not the whole client
+    const aluConPago = new Set(
+      (DB.pagos||[]).filter(p => {
+        const noAnulado = !['ANULADO','ANULADA'].includes(String(p.ESTADO||'').toUpperCase());
+        return noAnulado && _mesNorm(String(p.MES||'')) === mesFiltroNorm && aluIds.includes(String(p.ID_ALUMNO));
+      }).map(p => String(p.ID_ALUMNO))
+    );
+    if (aluConPago.size >= aluIds.length) continue; // all alumnos already have pagos
     const perAlu = aluIds.map(aluId => {
       const aluIns = data.inscs.filter(i=>String(i.ID_ALUMNO)===aluId)
         .map(i=>({ ins:i, act: DB.actividades.find(a=>String(a.ID)===String(i.ID_ACTIVIDAD)) }))
         .filter(x=>x.act);
-      const bonoX  = aluIns.find(x=>/bono/i.test(sinTildes(x.act.NOMBRE||'')));
+      const _esPack = x => String(x.act?.ES_PACK||'').toUpperCase().startsWith('S') || /bono/i.test(sinTildes(x.act?.NOMBRE||''));
+      const bonoX  = aluIns.find(_esPack);
       const hayRec = aluIns.some(x=>/recogida/i.test(sinTildes(x.act.NOMBRE||'')));
       const billable = bonoX && hayRec ? [bonoX] : aluIns;
       let raw = 0, post = 0;
@@ -4423,17 +4558,23 @@ function _gmPreview() {
         const d = parseFloat(ins.DESCUENTO||0)/100;
         raw += p; post += p*(1-d);
       }
-      return { aluId, billable, raw, post };
+      return { aluId, billable, hasBono: !!bonoX, raw, post };
     });
     perAlu.sort((a,b)=>b.post-a.post);
-    perAlu.forEach(({aluId,billable,raw,post},idx) => {
-      const hermPct  = idx > 0 ? 0.10 : 0;
+    // Si cualquier hermano activo tiene un pack (bono), ninguno lleva descuento hermano
+    const familiaConBono = perAlu.some(x => !aluConPago.has(x.aluId) && x.hasBono);
+    let activeIdx = 0;
+    perAlu.forEach(({aluId,billable,raw,post}) => {
+      if (aluConPago.has(aluId)) return; // ya tiene pago este mes
+      const isHermano = activeIdx > 0 && !familiaConBono;
+      const hermPct   = isHermano ? 0.10 : 0;
+      activeIdx++;
       const final    = post*(1-hermPct);
       if (!final || final <= 0) return;
       const descEur  = raw-final;
       const subvIds  = new Set((DB.actividades||[]).filter(a=>String(a.SUBVENCIONADA||'').toUpperCase().startsWith('S')).map(a=>String(a.ID||'')));
       const visActs  = billable.filter(x => !subvIds.has(String(x.act.ID||'')));
-      const servicios= (visActs.length ? visActs : billable).map(x=>x.act.NOMBRE).join(' + ');
+      const servicios= (visActs.length ? visActs : billable).map(x=>fmtActNombre(x.act)).join(' + ');
       const insId    = billable[0]?.ins?.ID_INSCRIPCION||billable[0]?.ins?.ID||'';
       const linea    = billable[0]?.act?.LINEA||'';
       const alu      = DB.alumnos.find(a=>String(a.ID_ALUMNO)===aluId);
@@ -4441,7 +4582,7 @@ function _gmPreview() {
       preview.push({
         familia: (cli.NOMBRE+' '+(cli.APELLIDOS||'')).trim(),
         alumno:  alu ? (alu.NOMBRE+' '+(alu.APELLIDOS||'')).trim() : aluId,
-        servicios, total: final, hermano: idx > 0
+        servicios, total: final, hermano: isHermano
       });
     });
   }
@@ -4566,10 +4707,10 @@ function _ofrecerWAConfirmPago(row) {
   );
 }
 
-function _opcionesInscPago(aluId, selId, forceId) {
+function _opcionesInscPago(aluId, selId, forceId, excludeId) {
   function _buildOpt(i, selId) {
     const act    = DB.actividades.find(a => String(a.ID) === String(i.ID_ACTIVIDAD));
-    const nom    = act ? act.NOMBRE : (i.ID_ACTIVIDAD||'Actividad');
+    const nom    = act ? fmtActNombre(act) : (i.ID_ACTIVIDAD||'Actividad');
     const grp    = i.GRUPO ? ' Gr.'+i.GRUPO : '';
     const bruto  = parseFloat(i.PRECIO_ACORDADO||0);
     const dto    = parseFloat(i.DESCUENTO||0);
@@ -4586,7 +4727,10 @@ function _opcionesInscPago(aluId, selId, forceId) {
     >${esc(nom+grp)} — ${fmtEur(neto)}${dto?` (${dto}% dto.)`:''}${i.TIPO_PRECIO==='PAGO_ÚNICO'?' · pago único':''}</option>`;
   }
 
-  const todas = DB.inscripciones.filter(i => String(i.ID_ALUMNO) === String(aluId));
+  const todas = DB.inscripciones.filter(i =>
+    String(i.ID_ALUMNO) === String(aluId) &&
+    (!excludeId || String(i.ID_INSCRIPCION) !== String(excludeId))
+  );
   const activas = todas.filter(i => String(i.ESTADO||'').toUpperCase() === 'ACTIVA');
   const bajas   = todas.filter(i => String(i.ESTADO||'').toUpperCase() !== 'ACTIVA');
 
@@ -4621,6 +4765,12 @@ function actualizarInscPago() {
   document.getElementById('p-desc')   && (document.getElementById('p-desc').value   = '');
   document.getElementById('p-neto')   && (document.getElementById('p-neto').value   = '');
   document.getElementById('p-cli')    && (document.getElementById('p-cli').value    = '');
+  // Resetear pack al cambiar alumno
+  const packSel = document.getElementById('p-insc-pack');
+  if (packSel) packSel.innerHTML = '<option value="">— Selecciona inscripción —</option>';
+  ['p-linea-pack','p-serv-pack','p-fact-pack','p-desc-pack','p-neto-pack'].forEach(id => {
+    const el = document.getElementById(id); if (el) el.value = id==='p-desc-pack'?'0':'';
+  });
 }
 
 function autorellenarPago(mantenerImportes) {
@@ -4641,6 +4791,11 @@ function autorellenarPago(mantenerImportes) {
 const LINEAS_EXT = ['AMPA','CLUB','ENTRENADOR','EXTERNO'];
 let _pgFiltro = 'TODOS';
 let _pgSort   = { col: 'ID', dir: -1 };
+let _ausFiltr    = '';   // filtro activo en ausencias(): '' | 'EN_CURSO' | 'PENDIENTES'
+let _ausTrab     = '';   // filtro de trabajador en ausencias()
+let _extraResMes = '';   // mes seleccionado en extraResumen()
+let _aluFiltCentro = ''; // filtro de centro en alumnos()
+let _lstFiltCentro = ''; // filtro de centro en listados()
 
 function _servicioVisible(servicio) {
   if (!servicio) return '—';
@@ -4735,6 +4890,10 @@ function pagos(filtro) {
           const cif    = pe ? pe.CIF : '';
           return `<span style="font-size:12px">${esc(nombre)||'Pagador externo'}${cif?` <span style="color:var(--text3);font-size:10px">${esc(cif)}</span>`:''}`;
         }
+        if (p.ID_CLIENTE) {
+          const cli = DB.clientes.find(c => String(c.ID_CLIENTE) === String(p.ID_CLIENTE));
+          if (cli) return `<span title="ID alumno no encontrado">${esc(`${cli.NOMBRE||''} ${cli.APELLIDOS||''}`.trim())}</span>`;
+        }
         return esc(p.ID_ALUMNO||'—');
       })()}</td>
       <td>${lineaBadge}${esc(_servicioVisible(p.SERVICIO))}</td>
@@ -4799,23 +4958,71 @@ function facturaDesdePago(p) {
   if (esExterno) {
     cliNombre = (p.NOTAS||'').split('\n')[0].replace(/^Pagador:\s*/,'').trim();
   } else {
-    // 1. Buscar por ID_CLIENTE del pago
     let cli = p.ID_CLIENTE
       ? DB.clientes.find(c => String(c.ID_CLIENTE||c.ID) === String(p.ID_CLIENTE))
       : null;
-    // 2. Si no, buscar a través del alumno → su ID_CLIENTE
     if (!cli && p.ID_ALUMNO) {
       const alu = DB.alumnos.find(a => String(a.ID_ALUMNO) === String(p.ID_ALUMNO));
       if (alu?.ID_CLIENTE) {
         cli = DB.clientes.find(c => String(c.ID_CLIENTE||c.ID) === String(alu.ID_CLIENTE));
       }
     }
-    cliId    = cli ? String(cli.ID_CLIENTE||cli.ID||'') : (p.ID_CLIENTE||'');
+    cliId     = cli ? String(cli.ID_CLIENTE||cli.ID||'') : (p.ID_CLIENTE||'');
     cliNombre = cli ? `${cli.NOMBRE||''} ${cli.APELLIDOS||''}`.trim() : '';
   }
 
-  const mes      = p.MES ? ` — ${p.MES}` : '';
-  const concepto = `${p.SERVICIO||'Servicio'}${mes}`;
+  // Resolver el cliId de cualquier pago (por ID_CLIENTE o por alumno)
+  const _resolverCli = sp => {
+    if (sp.ID_CLIENTE) return String(sp.ID_CLIENTE);
+    if (sp.ID_ALUMNO) {
+      const a = DB.alumnos.find(x => String(x.ID_ALUMNO)===String(sp.ID_ALUMNO));
+      return a?.ID_CLIENTE ? String(a.ID_CLIENTE) : '';
+    }
+    return '';
+  };
+
+  const pMes = String(p.MES||'').trim();
+  const pId  = String(p.ID_PAGO||p.ID||'');
+
+  // Si hay una factura activa para el mismo cliente y mes, ofrecer vincular en lugar de crear nueva
+  if (!esExterno && cliId) {
+    const mesFN = _mesNorm(pMes);
+    const facId = (DB.pagos||[]).find(sp => {
+      if (String(sp.ID_PAGO||sp.ID||'') === pId) return false;
+      if (!sp.ID_FACTURA) return false;
+      return _mesNorm(String(sp.MES||'')) === mesFN && _resolverCli(sp) === cliId;
+    })?.ID_FACTURA || null;
+    const facExistente = facId
+      ? (DB.facturas||[]).find(f => String(f.ID_FACTURA||'') === String(facId) && String(f.ESTADO||'').toUpperCase() !== 'ANULADA')
+      : null;
+    if (facExistente) {
+      openModal(
+        'Pago ya incluido en factura',
+        `<p>Este cliente tiene la factura <strong>${esc(facExistente.ID_FACTURA)}</strong> emitida para <strong>${esc(pMes)}</strong>.</p>
+         <p style="font-size:13px;color:var(--text3)">¿Vincular este pago a esa factura existente?</p>`,
+        `<button class="btn" id="btn-vincular" onclick="_vincularPagoAFactura('${esc(pId)}','${esc(facExistente.ID_FACTURA)}')">Vincular a ${esc(facExistente.ID_FACTURA)}</button>
+         <button class="btn btn-secondary" id="btn-vincular-cancel" onclick="closeModal()">Cancelar</button>`
+      );
+      return;
+    }
+  }
+
+  // Buscar pagos del mismo cliente y mes sin factura (incluido el pago actual)
+  const siblings = !esExterno && cliId ? (DB.pagos||[]).filter(sp => {
+    if (String(sp.ID_PAGO||sp.ID||'') === pId) return false;
+    if (sp.ID_FACTURA) return false;
+    return String(sp.MES||'').trim() === pMes && _resolverCli(sp) === cliId;
+  }) : [];
+
+  const todos      = [p, ...siblings];
+  const totalBase  = todos.reduce((s,x) => s + (parseFloat(x.IMPORTE||x.TOTAL_ESPERADO)||0), 0);
+  const totalDesc  = todos.reduce((s,x) => s + (parseFloat(x.DESC_EUR)||0), 0);
+  const mes        = pMes ? ` — ${pMes}` : '';
+  const concepto   = todos.length > 1
+    ? todos.map(x => x.SERVICIO||'Servicio').join(' + ') + mes
+    : `${p.SERVICIO||'Servicio'}${mes}`;
+  const allIds     = todos.map(x => x.ID_PAGO||x.ID||'').filter(Boolean);
+
   const metodosMap = {
     BIZUM: 'Transferencia bancaria', TRANSFERENCIA: 'Transferencia bancaria',
     EFECTIVO: 'Efectivo', 'DOMICILIACIÓN': 'Domiciliación bancaria',
@@ -4827,14 +5034,35 @@ function facturaDesdePago(p) {
     ID_CLIENTE:     cliId,
     CLIENTE_NOMBRE: cliNombre,
     CONCEPTO:       concepto,
-    BASE_IMPONIBLE: parseFloat(p.IMPORTE || p.TOTAL_ESPERADO || 0),
-    DESCUENTO:      parseFloat(p.DESC_EUR || 0) || 0,
+    BASE_IMPONIBLE: totalBase,
+    DESCUENTO:      totalDesc,
     TIPO_IMPUESTO:  'EXENTO',
     FORMA_PAGO:     metodosMap[p.MÉTODO||''] || '',
     ESTADO_AEAT:    'EMITIDA',
-    _fromPagoId:    p.ID_PAGO || p.ID || '',
+    _fromPagoIds:   allIds,
     _cliLibre:      esExterno ? cliNombre : '',
   });
+}
+
+async function _vincularPagoAFactura(pagoId, facId) {
+  const btnVinc   = document.getElementById('btn-vincular');
+  const btnCancel = document.getElementById('btn-vincular-cancel');
+  if (btnVinc) {
+    btnVinc.disabled   = true;
+    btnVinc.innerHTML  = '<span style="display:inline-flex;align-items:center;gap:6px"><span style="width:14px;height:14px;border:2px solid rgba(255,255,255,.4);border-top-color:#fff;border-radius:50%;display:inline-block;animation:spin .7s linear infinite"></span>Vinculando…</span>';
+  }
+  if (btnCancel) btnCancel.disabled = true;
+  try {
+    await writeToSheet('PAGOS', { ID_FACTURA: facId }, pagoId);
+    await loadAllData();
+    closeModal();
+    showToast('Pago vinculado a ' + facId);
+    pagos();
+  } catch(e) {
+    if (btnVinc)   { btnVinc.disabled = false; btnVinc.textContent = 'Vincular a ' + facId; }
+    if (btnCancel) btnCancel.disabled = false;
+    showToast(e.message || 'Error al vincular pago', 'error');
+  }
 }
 
 function modalPago(p) {
@@ -4915,11 +5143,39 @@ function modalPago(p) {
         <input id="p-neto" type="number" step="0.01" readonly value="${esc(p.TOTAL_ESPERADO||p.IMPORTE||'')}" style="font-weight:700">
       </div>
       ${isNew ? `
-      <div class="field span2" style="margin-top:2px">
+      <div class="field span2" style="margin-top:2px;display:flex;gap:16px;flex-wrap:wrap">
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:400">
           <input type="checkbox" id="p-segundo-toggle" onchange="toggleSegundoPago()">
-          Añadir segundo alumno (hermano/a con pago compartido)
+          Añadir segundo alumno (hermano/a)
         </label>
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:400">
+          <input type="checkbox" id="p-pack-toggle" onchange="togglePackInsc()">
+          🔗 Añadir 2ª inscripción del mismo alumno (pack)
+        </label>
+      </div>
+      <div id="p-pack-wrap" class="span2" style="display:none;border-top:1px dashed var(--border2);padding-top:12px">
+        <div class="form-grid" style="padding:0">
+          <div class="field span2">
+            <label>2ª Inscripción (pack)</label>
+            <select id="p-insc-pack" onchange="autorellenarPackInsc()">
+              <option value="">— Selecciona inscripción —</option>
+            </select>
+          </div>
+          <input type="hidden" id="p-linea-pack">
+          <input type="hidden" id="p-serv-pack">
+          <div class="field">
+            <label>Importe base (€)</label>
+            <input id="p-fact-pack" type="number" step="0.01" oninput="calcNetoPack()">
+          </div>
+          <div class="field">
+            <label>Descuento (€)</label>
+            <input id="p-desc-pack" type="number" step="0.01" min="0" value="0" oninput="calcNetoPack()">
+          </div>
+          <div class="field span2">
+            <label>Total 2ª inscripción (€)</label>
+            <input id="p-neto-pack" type="number" step="0.01" readonly style="font-weight:700">
+          </div>
+        </div>
       </div>
       <div id="p-segundo-wrap" class="span2" style="display:none;border-top:1px dashed var(--border2);padding-top:12px">
         <div class="form-grid" style="padding:0">
@@ -5122,6 +5378,11 @@ function toggleSegundoPago() {
   const show = document.getElementById('p-segundo-toggle')?.checked;
   const wrap = document.getElementById('p-segundo-wrap');
   if (wrap) wrap.style.display = show ? '' : 'none';
+  if (show) {
+    // Excluyente con pack
+    const pt = document.getElementById('p-pack-toggle');
+    if (pt) { pt.checked = false; const pw = document.getElementById('p-pack-wrap'); if (pw) pw.style.display='none'; }
+  }
 }
 
 function actualizarInscPago2() {
@@ -5152,6 +5413,43 @@ function calcNeto2() {
   const imp  = parseFloat(document.getElementById('p-fact2')?.value||0)||0;
   const desc = parseFloat(document.getElementById('p-desc2')?.value||0)||0;
   const el   = document.getElementById('p-neto2');
+  if (el) el.value = Math.max(0, parseFloat((imp - desc).toFixed(2))).toFixed(2);
+}
+
+function togglePackInsc() {
+  const show = document.getElementById('p-pack-toggle')?.checked;
+  const wrap = document.getElementById('p-pack-wrap');
+  if (!wrap) return;
+  wrap.style.display = show ? '' : 'none';
+  if (show) {
+    // Desactivar el toggle de segundo alumno (excluyentes)
+    const t2 = document.getElementById('p-segundo-toggle');
+    if (t2) { t2.checked = false; toggleSegundoPago(); }
+    const aluId   = document.getElementById('p-alu')?.value || '';
+    const insc1   = document.getElementById('p-insc')?.value || '';
+    const sel     = document.getElementById('p-insc-pack');
+    if (sel && aluId) {
+      sel.innerHTML = '<option value="">— Selecciona —</option>' + _opcionesInscPago(aluId, '', '', insc1);
+    }
+  }
+}
+
+function autorellenarPackInsc() {
+  const sel = document.getElementById('p-insc-pack');
+  if (!sel || !sel.value) return;
+  const o = sel.options[sel.selectedIndex];
+  const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+  set('p-linea-pack', o.dataset.linea    || '');
+  set('p-serv-pack',  o.dataset.servicio || '');
+  set('p-fact-pack',  o.dataset.importe  || '');
+  set('p-desc-pack',  o.dataset.desc     || '0');
+  set('p-neto-pack',  o.dataset.neto     || '');
+}
+
+function calcNetoPack() {
+  const imp  = parseFloat(document.getElementById('p-fact-pack')?.value||0)||0;
+  const desc = parseFloat(document.getElementById('p-desc-pack')?.value||0)||0;
+  const el   = document.getElementById('p-neto-pack');
   if (el) el.value = Math.max(0, parseFloat((imp - desc).toFixed(2))).toFixed(2);
 }
 
@@ -5300,6 +5598,30 @@ async function guardarPago(id) {
       NOTAS:          document.getElementById('p-notas')?.value.trim() || '',
       FECHA_REGISTRO: row.FECHA_REGISTRO,
     };
+  }
+  // Pack: 2ª inscripción del mismo alumno (excluyente con 2º alumno)
+  if (!row2 && !id) {
+    const packActivo  = document.getElementById('p-pack-toggle')?.checked;
+    const packInscSel = packActivo ? (document.getElementById('p-insc-pack')?.value || '') : '';
+    if (packActivo && packInscSel) {
+      row2 = {
+        ID_ALUMNO:      row.ID_ALUMNO,
+        ID_CLIENTE:     row.ID_CLIENTE || '',
+        ID_INSCRIPCION: packInscSel !== 'CUOTA_SOCIO' ? packInscSel : '',
+        LINEA:          document.getElementById('p-linea-pack')?.value || '',
+        SERVICIO:       document.getElementById('p-serv-pack')?.value || '',
+        MES:            document.getElementById('p-mes')?.value.trim() || '',
+        IMPORTE:        document.getElementById('p-fact-pack')?.value || '',
+        DESC_EUR:       document.getElementById('p-desc-pack')?.value || '0',
+        TOTAL_ESPERADO: document.getElementById('p-neto-pack')?.value || '',
+        TOTAL_RECIBIDO: '',
+        MÉTODO:         document.getElementById('p-metodo')?.value || '',
+        ESTADO:         document.getElementById('p-estado')?.value || 'PENDIENTE',
+        FECHA:          document.getElementById('p-fecha')?.value || '',
+        NOTAS:          document.getElementById('p-notas')?.value.trim() || '',
+        FECHA_REGISTRO: row.FECHA_REGISTRO,
+      };
+    }
   }
 
   const esConfirmado = String(row.ESTADO||'').toUpperCase() === 'PAGADO' && !!row.ID_ALUMNO;
@@ -6857,9 +7179,9 @@ function facturas() {
 
 function modalFactura(f) {
   f = f || {};
-  const isNew      = !f.ID_FACTURA;
-  const fromPagoId = f._fromPagoId || '';
-  const cliLibre   = f._cliLibre   || '';
+  const isNew       = !f.ID_FACTURA;
+  const fromPagoIds = f._fromPagoIds || (f._fromPagoId ? [f._fromPagoId] : []);
+  const cliLibre    = f._cliLibre   || '';
 
   const clientes = DB.clientes.map(c => {
     const sel = f.ID_CLIENTE
@@ -6868,15 +7190,15 @@ function modalFactura(f) {
     return `<option value="${esc(c.ID_CLIENTE||c.ID)}" ${sel?'selected':''}>${esc(c.NOMBRE||'')} ${esc(c.APELLIDOS||'')}</option>`;
   }).join('');
 
-  const bannerPago = fromPagoId
+  const bannerPago = fromPagoIds.length
     ? `<div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:8px 12px;margin-bottom:4px;font-size:12px;display:flex;align-items:center;gap:8px">
-        <span style="color:var(--g1);font-weight:700">↑ Pago</span>
-        <span style="color:var(--text2)">Datos importados desde el pago <strong>${esc(fromPagoId)}</strong>. Al guardar, la factura quedará vinculada.</span>
+        <span style="color:var(--g1);font-weight:700">↑ ${fromPagoIds.length > 1 ? fromPagoIds.length+' pagos' : 'Pago'}</span>
+        <span style="color:var(--text2)">Datos importados desde ${fromPagoIds.length > 1 ? 'los pagos' : 'el pago'} <strong>${fromPagoIds.map(esc).join(', ')}</strong>. Al guardar quedarán todos vinculados.</span>
       </div>` : '';
 
   openModal(isNew ? 'Nueva factura VeriFactu' : 'Editar factura', `
     ${bannerPago}
-    <input type="hidden" id="fac-pago-origen" value="${esc(fromPagoId)}">
+    <input type="hidden" id="fac-pago-origen" value="${esc(JSON.stringify(fromPagoIds))}">
     <div class="form-grid">
       <div class="field"><label>Fecha expedición <span class="req">*</span></label>
         <input type="date" id="fac-fecha" value="${esc(f.FECHA_EXP||new Date().toISOString().slice(0,10))}"></div>
@@ -7073,7 +7395,10 @@ async function saveFactura(isNew, id) {
   const nifRec    = (document.getElementById('fac-nif-rec')?.value||'').trim().toUpperCase();
   const descuento = parseFloat(document.getElementById('fac-descuento')?.value||0)||0;
   const formaPago = document.getElementById('fac-forma-pago')?.value||'';
-  const pagoOrigen = document.getElementById('fac-pago-origen')?.value||'';
+  const pagoOrigenRaw = document.getElementById('fac-pago-origen')?.value||'';
+  let pagoOrigenes = [];
+  try { pagoOrigenes = JSON.parse(pagoOrigenRaw); if (!Array.isArray(pagoOrigenes)) pagoOrigenes = pagoOrigenRaw ? [pagoOrigenRaw] : []; }
+  catch(_) { pagoOrigenes = pagoOrigenRaw ? [pagoOrigenRaw] : []; }
 
   if (!fecha||!desc||!base||(!cliId&&!cliLibre)) {
     showToast('Rellena todos los campos obligatorios','error'); return;
@@ -7128,8 +7453,8 @@ async function saveFactura(isNew, id) {
 
   writeToSheet('FACTURAS', row, isNew ? null : id)
     .then(() => {
-      if (pagoOrigen) {
-        return writeToSheet('PAGOS', { ID_FACTURA: numFac }, pagoOrigen);
+      if (pagoOrigenes.length) {
+        return Promise.all(pagoOrigenes.map(pid => writeToSheet('PAGOS', { ID_FACTURA: numFac }, pid)));
       }
     })
     .then(() => {
@@ -8218,6 +8543,378 @@ function guardarPersonal(id) {
 // ══════════════════════════════════════════════════════════════════════════
 //  MÓDULO: NÓMINAS
 // ══════════════════════════════════════════════════════════════════════════
+
+// ── Carga dinámica de scripts externos ───────────────────────────────────
+function _loadScript(src) {
+  return new Promise((res, rej) => {
+    if (document.querySelector(`script[src="${src}"]`)) { res(); return; }
+    const s = document.createElement('script');
+    s.src = src; s.onload = res; s.onerror = () => rej(new Error('No se pudo cargar: ' + src));
+    document.head.appendChild(s);
+  });
+}
+
+// ── Estado temporal del flujo de subida ──────────────────────────────────
+let _snPdfDoc   = null;
+let _snPdfBytes = null;
+
+// ── Parsing de nómina según formato de la asesoría ───────────────────────
+function _parsearPaginaNomina(texto) {
+  const t = ' ' + texto.replace(/\s+/g, ' ') + ' ';
+  const pn = s => parseFloat((s||'').replace(',','.')) || 0;
+
+  const mesMap = {
+    ENE:'enero',FEB:'febrero',MAR:'marzo',ABR:'abril',MAY:'mayo',JUN:'junio',
+    JUL:'julio',AGO:'agosto',SEP:'septiembre',OCT:'octubre',NOV:'noviembre',DIC:'diciembre'
+  };
+
+  // Período: "MENS 01 OCT 26 a 31 OCT 26" → mes y año del período final
+  const perM = t.match(/MENS\s+\d+\s+[A-Z]{3}\s+\d{2}\s+a\s+\d+\s+([A-Z]{3})\s+(\d{2})/i);
+  const mes  = perM ? (mesMap[(perM[1]||'').toUpperCase()] || perM[1].toLowerCase()) : '';
+  const anyo = perM ? '20' + perM[2] : String(new Date().getFullYear());
+
+  // Neto: "LIQUIDO A PERCIBIR 168,92"
+  const netoM = t.match(/L[IÍ]QUIDO\s+A\s+PERCIBIR\s+([\d,]+)/i);
+  const neto  = pn(netoM?.[1]);
+
+  // Coste empresa: aparece como "COSTE EMPRESA: 144,66" en el PDF
+  const costeM = t.match(/COSTE\s+EMPRESA:\s*([\d,]+)/i);
+  const coste  = pn(costeM?.[1]);
+
+  // Fila resumen: "BASE A.T. Y DES.  180,66 180,66 ... 11,74"
+  // El primer número = bruto (= BASE S.S. = T.DEVENGADO); el último = T. A DEDUCIR (total deducido)
+  const summaryM = t.match(/BASE\s+A\.T\.\s+Y\s+DES\.\s+((?:[\d,]+\s*)+)/i);
+  let bruto = 0, totalDeduccion = 0;
+  if (summaryM) {
+    const nums = (summaryM[1].match(/[\d,]+/g) || []).map(pn).filter(n => n > 0);
+    if (nums.length >= 2) { bruto = nums[0]; totalDeduccion = nums[nums.length - 1]; }
+    else if (nums.length === 1) { bruto = nums[0]; }
+  }
+  // Fallback bruto: "TOTAL DEVENGADO" / "T. DEVENGADO" (formato alternativo asesoría)
+  if (!bruto) {
+    const devM = t.match(/T(?:OTAL)?\.?\s*DEVENGADO\s+([\d,]+)/i);
+    if (devM) bruto = pn(devM[1]);
+  }
+  if (!bruto) bruto = neto && totalDeduccion ? Math.round((neto + totalDeduccion) * 100) / 100 : 0;
+
+  // IRPF: "IRPF XX" o "RETENCION IRPF XX" en la columna de deducciones
+  const irpfM = t.match(/(?:RETENCI[OÓ]N\s+)?I\.?R\.?P\.?F\.?\s+([\d,]+)/i);
+  const irpf  = pn(irpfM?.[1]);
+  const ss_trab = Math.max(0, Math.round((totalDeduccion - irpf) * 100) / 100);
+  const ss_empresa = coste > bruto ? Math.round((coste - bruto) * 100) / 100 : 0;
+
+  // Nombre en el PDF: primera línea, antes del indicador de calle (CL/CN/AV/PZ)
+  const nameM = t.match(/^\s+((?:[A-ZÁÉÍÓÚÜÑ]+\s+){1,5}[A-ZÁÉÍÓÚÜÑ]+)\s+(?:CL|CN|AV|PZ|C\/)\b/i);
+  const nombreRaw = nameM ? nameM[1].trim() : '';
+
+  return { nombreRaw, mes, anyo, bruto, ss_trab, irpf, neto, ss_empresa, coste_total: coste };
+}
+
+// ── Matching fuzzy nombre PDF → DB.personal ──────────────────────────────
+function _normNameTokens(s) {
+  return (s||'').normalize('NFD').replace(/[̀-ͯ]/g,'')
+    .toUpperCase().replace(/[^A-Z\s]/g,'').trim().split(/\s+/).filter(Boolean);
+}
+function _matchPersonal(pdfNombre) {
+  const pt = _normNameTokens(pdfNombre);
+  if (!pt.length) return null;
+  const personal = DB.personal.filter(p =>
+    String(p.ACTIVO||'').toUpperCase().startsWith('S') &&
+    !['FAMILIA','AMPA'].includes(String(p.ROL||'').toUpperCase())
+  );
+  let best = null, bestScore = 0;
+  for (const p of personal) {
+    const dt = _normNameTokens((p.NOMBRE||'')+' '+(p.APELLIDOS||''));
+    const common = pt.filter(w => dt.includes(w)).length;
+    const score  = common / Math.max(pt.length, dt.length, 1);
+    if (score > bestScore) { bestScore = score; best = p; }
+  }
+  return bestScore >= 0.5 ? best : null;
+}
+
+function modalSubirNominas() {
+  _snPdfDoc = null; _snPdfBytes = null;
+
+  openModal('Subir nóminas desde PDF', `
+    <div id="sn-step1">
+      <p style="color:var(--text3);font-size:13px;margin-bottom:16px">
+        Selecciona el PDF completo de la asesoría. La app detecta automáticamente
+        los datos de cada nómina (trabajadora, importes, período) y los guarda en un solo paso.
+      </p>
+      <label style="display:flex;flex-direction:column;align-items:center;gap:10px;border:2px dashed var(--border2);border-radius:8px;padding:36px 20px;cursor:pointer;transition:border-color .2s" id="sn-drop">
+        <span style="font-size:36px">📄</span>
+        <span style="font-size:14px;color:var(--text2)">Arrastra el PDF aquí o haz clic para seleccionar</span>
+        <input type="file" id="sn-file" accept=".pdf,application/pdf" style="display:none">
+      </label>
+      <div id="sn-load-msg" style="margin-top:12px;font-size:13px;color:var(--text3);text-align:center"></div>
+    </div>
+    <div id="sn-step2" style="display:none">
+      <div id="sn-info" style="font-size:12px;color:var(--text3);margin-bottom:10px"></div>
+      <div style="overflow-x:auto">
+        <table style="width:100%;border-collapse:collapse;font-size:12px">
+          <thead>
+            <tr style="background:var(--bg2)">
+              <th style="padding:7px 8px;text-align:left;font-weight:600;color:var(--text3);font-size:10px;text-transform:uppercase;white-space:nowrap">Pág.</th>
+              <th style="padding:7px 8px;text-align:left;font-weight:600;color:var(--text3);font-size:10px;text-transform:uppercase">Trabajadora</th>
+              <th style="padding:7px 8px;text-align:left;font-weight:600;color:var(--text3);font-size:10px;text-transform:uppercase">Mes</th>
+              <th style="padding:7px 8px;text-align:left;font-weight:600;color:var(--text3);font-size:10px;text-transform:uppercase">Año</th>
+              <th style="padding:7px 8px;text-align:right;font-weight:600;color:var(--text3);font-size:10px;text-transform:uppercase">Bruto</th>
+              <th style="padding:7px 8px;text-align:right;font-weight:600;color:var(--text3);font-size:10px;text-transform:uppercase">SS Trab.</th>
+              <th style="padding:7px 8px;text-align:right;font-weight:600;color:var(--text3);font-size:10px;text-transform:uppercase">IRPF</th>
+              <th style="padding:7px 8px;text-align:right;font-weight:600;color:var(--text3);font-size:10px;text-transform:uppercase">Neto</th>
+              <th style="padding:7px 8px;text-align:right;font-weight:600;color:var(--text3);font-size:10px;text-transform:uppercase">SS Empresa</th>
+              <th style="padding:7px 8px;text-align:right;font-weight:600;color:var(--text3);font-size:10px;text-transform:uppercase">Coste emp.</th>
+            </tr>
+          </thead>
+          <tbody id="sn-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+    <div id="sn-step3" style="display:none">
+      <div id="sn-progress-wrap" style="display:flex;flex-direction:column;gap:10px;padding:8px 0"></div>
+    </div>`,
+    `<button class="btn btn-secondary" onclick="closeModal()">Cancelar</button>
+     <button class="btn btn-primary" id="sn-btn-procesar" style="display:none" onclick="_subirNominasProcesar()">Subir nóminas</button>`,
+    'xl');
+
+  const drop = document.getElementById('sn-drop');
+  drop.addEventListener('dragover', e => { e.preventDefault(); drop.style.borderColor='var(--g2)'; });
+  drop.addEventListener('dragleave', () => { drop.style.borderColor=''; });
+  drop.addEventListener('drop', e => {
+    e.preventDefault(); drop.style.borderColor='';
+    const f = e.dataTransfer.files[0]; if (f) _subirNominasCargar(f);
+  });
+  document.getElementById('sn-file').addEventListener('change', e => {
+    if (e.target.files[0]) _subirNominasCargar(e.target.files[0]);
+  });
+}
+
+async function _subirNominasCargar(file) {
+  const msg = document.getElementById('sn-load-msg');
+  if (!file || file.type !== 'application/pdf') { if(msg) msg.textContent='Solo se aceptan archivos PDF.'; return; }
+
+  if (msg) msg.textContent = 'Cargando librerías PDF…';
+  try {
+    await Promise.all([
+      _loadScript('https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js'),
+      _loadScript('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js'),
+    ]);
+    pdfjsLib.GlobalWorkerOptions.workerSrc =
+      'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  } catch(e) { if(msg) msg.textContent='Error cargando librerías. Comprueba la conexión.'; return; }
+
+  if (msg) msg.textContent = 'Leyendo PDF y extrayendo datos…';
+  try {
+    _snPdfBytes = await file.arrayBuffer();
+    _snPdfDoc   = await PDFLib.PDFDocument.load(_snPdfBytes);
+  } catch(e) { if(msg) msg.textContent='No se pudo leer el PDF: '+e.message; return; }
+
+  const pageCount = _snPdfDoc.getPageCount();
+  const meses = ['enero','febrero','marzo','abril','mayo','junio','julio',
+                 'agosto','septiembre','octubre','noviembre','diciembre'];
+  const mesAct = meses[new Date().getMonth()];
+  const anyoAct = new Date().getFullYear();
+
+  // Extraer texto de todas las páginas con pdf.js
+  let pdfJsDoc;
+  try {
+    pdfJsDoc = await pdfjsLib.getDocument({ data: _snPdfBytes.slice(0) }).promise;
+  } catch(e) { pdfJsDoc = null; }
+
+  const personal = DB.personal.filter(p =>
+    String(p.ACTIVO||'').toUpperCase().startsWith('S') &&
+    !['FAMILIA','AMPA'].includes(String(p.ROL||'').toUpperCase())
+  ).sort((a,b) => (a.NOMBRE||'').localeCompare(b.NOMBRE||''));
+
+  const fn = (v, dec=2) => v ? Number(v).toFixed(dec) : '';
+  const inpStyle = 'padding:4px 6px;border:1px solid var(--border2);border-radius:4px;font-size:12px;width:72px;text-align:right';
+  const selStyle = 'padding:4px 6px;border:1px solid var(--border2);border-radius:4px;font-size:12px;background:var(--white);color:var(--text1)';
+  const opsPer = `<option value="">— Sin asignar —</option>` +
+    personal.map(p => `<option value="${esc(p.ID_MONITOR)}">${esc((p.NOMBRE+' '+(p.APELLIDOS||'')).trim())}</option>`).join('');
+  const opsMes = m => meses.map(x =>
+    `<option value="${x}" ${x===m?'selected':''}>${x.charAt(0).toUpperCase()+x.slice(1)}</option>`).join('');
+
+  const filas = [];
+  for (let i = 0; i < pageCount; i++) {
+    let parsed = { nombreRaw:'', mes: mesAct, anyo: String(anyoAct), bruto:0, ss_trab:0, irpf:0, neto:0, ss_empresa:0, coste_total:0 };
+    if (pdfJsDoc) {
+      try {
+        const page = await pdfJsDoc.getPage(i + 1);
+        const tc   = await page.getTextContent();
+        const txt  = tc.items.map(x => x.str).join(' ');
+        const p    = _parsearPaginaNomina(txt);
+        if (p.mes) parsed = { ...parsed, ...p };
+      } catch(_) {}
+    }
+    const matchP = _matchPersonal(parsed.nombreRaw);
+    const alertIcon = matchP ? '' : ' <span style="color:var(--amber);font-size:10px" title="No se encontró coincidencia automática">⚠</span>';
+    const selWorkerOpts = personal.map(p =>
+      `<option value="${esc(p.ID_MONITOR)}" ${matchP && String(matchP.ID_MONITOR)===String(p.ID_MONITOR)?'selected':''}>${esc((p.NOMBRE+' '+(p.APELLIDOS||'')).trim())}</option>`
+    );
+    filas.push(`<tr style="border-bottom:1px solid var(--border2)" data-page="${i}">
+      <td style="padding:6px 8px;color:var(--text3);font-size:11px">${i+1}${alertIcon}</td>
+      <td style="padding:4px 6px"><select class="sn-worker" data-page="${i}" style="${selStyle};min-width:160px"><option value="">— Sin asignar —</option>${selWorkerOpts.join('')}</select></td>
+      <td style="padding:4px 6px"><select class="sn-mes" data-page="${i}" style="${selStyle}">${opsMes(parsed.mes)}</select></td>
+      <td style="padding:4px 6px"><input class="sn-anyo" data-page="${i}" type="number" value="${esc(parsed.anyo)}" style="${inpStyle};width:60px"></td>
+      <td style="padding:4px 6px"><input class="sn-bruto"    data-page="${i}" type="number" step="0.01" value="${fn(parsed.bruto)}"      style="${inpStyle}"></td>
+      <td style="padding:4px 6px"><input class="sn-ss-t"     data-page="${i}" type="number" step="0.01" value="${fn(parsed.ss_trab)}"    style="${inpStyle}"></td>
+      <td style="padding:4px 6px"><input class="sn-irpf"     data-page="${i}" type="number" step="0.01" value="${fn(parsed.irpf)}"       style="${inpStyle}"></td>
+      <td style="padding:4px 6px"><input class="sn-neto"     data-page="${i}" type="number" step="0.01" value="${fn(parsed.neto)}"       style="${inpStyle}"></td>
+      <td style="padding:4px 6px"><input class="sn-ss-e"     data-page="${i}" type="number" step="0.01" value="${fn(parsed.ss_empresa)}"  style="${inpStyle};border-color:${parsed.bruto && parsed.ss_empresa > parsed.bruto ? 'var(--red)' : 'var(--border2)'}"></td>
+      <td style="padding:4px 6px"><input class="sn-coste"    data-page="${i}" type="number" step="0.01" value="${fn(parsed.coste_total)}" style="${inpStyle}"></td>
+    </tr>`);
+  }
+
+  document.getElementById('sn-tbody').innerHTML = filas.join('');
+  document.getElementById('sn-info').innerHTML =
+    `<strong>${pageCount}</strong> página${pageCount!==1?'s':''} detectada${pageCount!==1?'s':''}. Revisa y corrige si es necesario antes de subir.`;
+  document.getElementById('sn-step1').style.display = 'none';
+  document.getElementById('sn-step2').style.display = '';
+  document.getElementById('sn-btn-procesar').style.display = '';
+}
+
+async function _subirNominasProcesar() {
+  if (!_snPdfDoc || !_snPdfBytes) return;
+
+  const rows = [...document.querySelectorAll('#sn-tbody tr[data-page]')];
+  const asignaciones = rows.map(tr => {
+    const i = Number(tr.dataset.page);
+    return {
+      pageIdx:    i,
+      monitorId:  tr.querySelector('.sn-worker').value,
+      mes:        tr.querySelector('.sn-mes').value,
+      anyo:       tr.querySelector('.sn-anyo').value,
+      bruto:      tr.querySelector('.sn-bruto').value,
+      ss_trab:    tr.querySelector('.sn-ss-t').value,
+      irpf:       tr.querySelector('.sn-irpf').value,
+      neto:       tr.querySelector('.sn-neto').value,
+      ss_empresa: tr.querySelector('.sn-ss-e').value,
+      coste:      tr.querySelector('.sn-coste').value,
+    };
+  }).filter(a => a.monitorId);
+
+  if (!asignaciones.length) { showToast('Asigna al menos una página', 'warn'); return; }
+
+  const btn = document.getElementById('sn-btn-procesar');
+  btn.disabled = true; btn.textContent = 'Subiendo…';
+  document.getElementById('sn-step2').style.display = 'none';
+  document.getElementById('sn-step3').style.display = '';
+  const wrap = document.getElementById('sn-progress-wrap');
+
+  let ok = 0, errores = 0;
+  for (const a of asignaciones) {
+    const p      = DB.personal.find(x => String(x.ID_MONITOR) === a.monitorId);
+    const nombre = p ? (p.NOMBRE+' '+(p.APELLIDOS||'')).trim() : a.monitorId;
+    const label  = `${nombre} — ${a.mes} ${a.anyo}`;
+    const li = document.createElement('div');
+    li.style.cssText = 'display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:6px;background:var(--bg2);font-size:13px';
+    li.innerHTML = `<span style="width:18px;height:18px;border:2px solid var(--border2);border-top-color:var(--g2);border-radius:50%;display:inline-block;animation:spin .7s linear infinite"></span><span>${esc(label)}</span>`;
+    wrap.appendChild(li);
+    try {
+      const newDoc = await PDFLib.PDFDocument.create();
+      const [pg]   = await newDoc.copyPages(_snPdfDoc, [a.pageIdx]);
+      newDoc.addPage(pg);
+      const pdfBytes = await newDoc.save();
+      let b64 = '';
+      const CHUNK = 8192;
+      for (let i = 0; i < pdfBytes.length; i += CHUNK)
+        b64 += String.fromCharCode(...pdfBytes.subarray(i, Math.min(i+CHUNK, pdfBytes.length)));
+      b64 = btoa(b64);
+
+      const fileName = `Nomina_${nombre.replace(/\s+/g,'_')}_${a.mes}_${a.anyo}.pdf`;
+      const ctrl = new AbortController();
+      setTimeout(() => ctrl.abort(), 90000);
+      const res  = await fetch(GAS_URL, { method:'POST', body: JSON.stringify({ action:'SUBIR_NOMINA_PDF', base64:b64, fileName }), signal:ctrl.signal });
+      const data = await res.json();
+      if (!data.ok) throw new Error(data.error || 'Error en GAS');
+
+      const nominaRow = {
+        ID_MONITOR:    a.monitorId,
+        MES:           a.mes,
+        'AÑO':         a.anyo,
+        BRUTO:         a.bruto,
+        SS_TRABAJADOR: a.ss_trab,
+        IRPF:          a.irpf,
+        NETO:          a.neto,
+        SS_EMPRESA:    String(parseFloat(a.ss_empresa)||0 || ''),
+        COSTE_TOTAL:   a.coste,
+        PDF_DRIVE:     data.url,
+      };
+      const nomExist = DB.nominas.find(n =>
+        String(n.ID_MONITOR) === a.monitorId &&
+        String(n.MES||'').toLowerCase() === a.mes.toLowerCase() &&
+        String(n['AÑO']||n.AÑO||'') === String(a.anyo)
+      );
+      if (nomExist) {
+        await writeToSheet('NOMINAS', nominaRow, nomExist.ID || nomExist.ID_NOMINA);
+      } else {
+        await writeToSheet('NOMINAS', nominaRow, null);
+      }
+      li.innerHTML = `<span style="color:var(--g2);font-size:16px">✓</span><span>${esc(label)}</span>`;
+      ok++;
+    } catch(e) {
+      li.innerHTML = `<span style="color:var(--red);font-size:16px">✗</span><span>${esc(label)}</span><span style="color:var(--red);font-size:11px;margin-left:4px">${esc(e.message)}</span>`;
+      errores++;
+    }
+  }
+  // Enviar avisos por email a las trabajadoras con email registrado
+  if (ok > 0) {
+    const avisos = asignaciones
+      .map(a => {
+        const p = DB.personal.find(x => String(x.ID_MONITOR) === a.monitorId);
+        return p && p.EMAIL ? { email: p.EMAIL, nombre: (p.NOMBRE||'').trim(), mes: a.mes, anyo: a.anyo } : null;
+      })
+      .filter(Boolean);
+    if (avisos.length) {
+      try {
+        const ac = new AbortController();
+        setTimeout(() => ac.abort(), 30000);
+        const r = await fetch(GAS_URL, { method:'POST', body: JSON.stringify({ action:'ENVIAR_AVISOS_NOMINAS', avisos }), signal: ac.signal });
+        const rd = await r.json();
+        if (rd.enviados) showToast(`Aviso enviado a ${rd.enviados} trabajadora${rd.enviados!==1?'s':''}`, 'success');
+      } catch(_) {}
+    }
+  }
+
+  btn.textContent = 'Cerrar'; btn.disabled = false;
+  btn.onclick = () => { closeModal(); loadAllData().then(nominas); };
+  showToast(`${ok} nómina${ok!==1?'s':''} procesada${ok!==1?'s':''}${errores?' · '+errores+' con error':''}`, errores?'warn':'success');
+}
+
+function _driveFileId(url) {
+  if (!url) return null;
+  const m = url.match(/\/d\/([a-zA-Z0-9_-]+)/);
+  if (m) return m[1];
+  const m2 = url.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+  return m2 ? m2[1] : null;
+}
+
+async function verNominaPDF(url, titulo) {
+  const fileId = _driveFileId(url);
+  openModal(titulo || 'Nómina', '<div style="text-align:center;padding:48px 20px;color:var(--text3)">Cargando PDF…</div>',
+    '<button class="btn btn-secondary" onclick="closeModal()">Cerrar</button>', 'xl');
+
+  if (!fileId) {
+    document.getElementById('modal-body').innerHTML = '<div class="alert alert-error">No se pudo extraer el ID del archivo Drive.</div>';
+    return;
+  }
+  try {
+    const resp = await gasRequest('GET_NOMINA_PDF', { fileId }, 45000);
+    if (!resp.ok) throw new Error(resp.error || 'Error al obtener el archivo');
+    const bytes = Uint8Array.from(atob(resp.data), c => c.charCodeAt(0));
+    const blob  = new Blob([bytes], { type: resp.mimeType || 'application/pdf' });
+    const blobUrl = URL.createObjectURL(blob);
+    document.getElementById('modal-body').innerHTML =
+      `<iframe src="${blobUrl}" width="100%" height="560" style="border:none;border-radius:4px;display:block"></iframe>`;
+    document.getElementById('modal-footer').innerHTML =
+      `<a href="${blobUrl}" download="${esc(resp.nombre||'nomina.pdf')}" class="btn btn-primary">⬇ Descargar PDF</a>
+       <button class="btn btn-secondary" onclick="closeModal()">Cerrar</button>`;
+  } catch(e) {
+    document.getElementById('modal-body').innerHTML =
+      `<div style="padding:20px;color:var(--red)">No se pudo cargar el PDF: ${esc(e.message)}</div>`;
+  }
+}
+
 function nominas() {
   document.getElementById('topbar-actions').innerHTML = '';
   if (!isAdmin()) { render('<div class="stub"><div class="stub-icon">🔒</div><h2>Acceso restringido</h2></div>'); return; }
@@ -9253,7 +9950,7 @@ async function guardarFichajeManual() {
 }
 
 function ficharEntrada() {
-  const hora  = new Date().toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'});
+  const hora  = new Intl.DateTimeFormat('es-ES',{timeZone:'Atlantic/Canary',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date());
   const fecha = new Date().toISOString().slice(0,10);
   const myId  = String(currentUser?.id||'');
 
@@ -9301,7 +9998,7 @@ function ficharSalida() {
   );
   if (!entrada) { showToast('No hay entrada fichada hoy','error'); return; }
 
-  const hora = new Date().toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'});
+  const hora = new Intl.DateTimeFormat('es-ES',{timeZone:'Atlantic/Canary',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date());
   const [he,me] = (entrada.HORA_ENTRADA||'00:00').split(':').map(Number);
   const [hs,ms] = hora.split(':').map(Number);
   const mins  = (hs*60+ms) - (he*60+me);
@@ -9406,10 +10103,6 @@ function extraResumen() {
   const mesAntK  = new Date(hoy.getFullYear(), hoy.getMonth()-1, 1).toISOString().slice(0,7);
   const añoActK  = String(hoy.getFullYear());
   const colorTasa = t => t===null?'var(--text3)':t>=75?'var(--green)':t>=50?'var(--amber)':'var(--red)';
-  // Mes de referencia para asistencia: el más reciente con registros (fallback: mes anterior)
-  const mesesConAsist = [...new Set(DB.asistenciasExtra.map(a=>String(a.FECHA||'').slice(0,7)).filter(Boolean))].sort().reverse();
-  const mesAsistK = mesesConAsist[0] || mesAntK;
-  const mesAsistLabel = new Date(mesAsistK+'-15').toLocaleDateString('es-ES',{month:'long',year:'numeric'});
   // Actividades de custodia (recogida, temprana, tardía) — no aplica % asistencia
   const esCustodia = nom => { const n=sinTildes(nom||''); return n.includes('RECOGIDA')||n.includes('TEMPRANA')||n.includes('TARDIA'); };
 
@@ -9681,6 +10374,14 @@ function extraResumen() {
 }
 
 // ══════════════════════════════════════════════════════════════════════════
+function _actMonitorIds(act) {
+  return String(act?.ID_MONITOR||'').split(/[,;]/).map(s=>s.trim()).filter(Boolean);
+}
+function _esMonitorDeAct(act, userId) {
+  return _actMonitorIds(act).includes(String(userId||''));
+}
+
+let _asistExtraCentro = '';
 //  MÓDULO: ASISTENCIAS EXTRAESCOLARES
 // ══════════════════════════════════════════════════════════════════════════
 function asistenciasExtra() {
@@ -9695,23 +10396,66 @@ function asistenciasExtra() {
   const esMonitor = currentUser?.rol === 'MONITOR';
   const actividades = DB.actividades.filter(a =>
     esExtraescolar(a.LINEA) && String(a.ACTIVA||'').toUpperCase().startsWith('S') &&
-    (!esMonitor || String(a.ID_MONITOR||'') === String(currentUser?.id||''))
+    !esBonoUsos(a.NOMBRE||'') &&
+    (!esMonitor || _esMonitorDeAct(a, currentUser?.id))
   );
 
   // Historial de asistencias registradas hoy (para mostrar las ya completadas)
   const yaHoy = DB.asistenciasExtra.filter(a => String(a.FECHA)===today);
 
+  // Detectar inscripciones de eventos puntuales incorrectamente dados de baja
+  // (PAGO_ÚNICO en actividad que NO es "día suelto genérico", con ESTADO=BAJA)
+  const inscEventosBajaErrónea = isAdmin() ? DB.inscripciones.filter(i => {
+    if (String(i.TIPO_PRECIO||'').toUpperCase() !== 'PAGO_ÚNICO') return false;
+    if (String(i.ESTADO||'').toUpperCase() !== 'BAJA') return false;
+    const act = DB.actividades.find(a => String(a.ID) === String(i.ID_ACTIVIDAD));
+    if (!act) return false;
+    if (esDiaSueltoGenerico(act.NOMBRE||'')) return false; // día suelto real → baja correcta
+    if (!esExtraescolar(act.LINEA||'')) return false;      // solo extraescolares
+    if (String(act.ACTIVA||'').toUpperCase().startsWith('S') === false) return false; // actividad activa
+    return true;
+  }) : [];
+
+  const repairBanner = inscEventosBajaErrónea.length ? `
+    <div class="card" style="border:2px solid var(--amber);margin-bottom:16px">
+      <div class="card-title" style="color:var(--amber)">⚠️ Inscripciones dadas de baja por error (${inscEventosBajaErrónea.length})</div>
+      <p style="font-size:13px;margin-bottom:10px">Estos alumnos fueron dados de baja automáticamente al guardar el pase de lista de otra actividad, cuando no debían. Puedes reactivarlos:</p>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px">
+        ${inscEventosBajaErrónea.map(i => {
+          const alu = DB.alumnos.find(a => String(a.ID_ALUMNO) === String(i.ID_ALUMNO));
+          const act = DB.actividades.find(a => String(a.ID) === String(i.ID_ACTIVIDAD));
+          return `<span style="background:var(--bg2);border:1px solid var(--amber);border-radius:6px;padding:3px 8px;font-size:12px">
+            ${esc((alu?.NOMBRE||'?')+' '+(alu?.APELLIDOS||''))} — ${esc(act?.NOMBRE||i.ID_ACTIVIDAD)}
+            <span style="color:var(--text3)"> (baja ${fmtFecha(i.FECHA_BAJA||'')})</span>
+          </span>`;
+        }).join('')}
+      </div>
+      <button class="btn btn-primary" onclick="_repararInscEventos()">Reactivar todas</button>
+    </div>` : '';
+
+  const centrosDisp = [...new Set(actividades.map(a => (a.CENTRO||'').trim()).filter(Boolean))].sort();
+  const actsFiltradas = actividades.filter(a => !_asistExtraCentro || (a.CENTRO||'').trim() === _asistExtraCentro);
+
   render(`
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
       <div class="card">
         <div class="card-title">Pasar lista — ${fmtFecha(today)}</div>
-        <div class="field" style="margin-bottom:14px">
+        ${centrosDisp.length > 1 ? `
+        <div class="field" style="margin-bottom:10px">
+          <label>Centro</label>
+          <select id="as-centro" onchange="window._asistSetCentro(this.value)">
+            <option value="">Todos los centros</option>
+            ${centrosDisp.map(c=>`<option value="${esc(c)}"${_asistExtraCentro===c?' selected':''}>${esc(c)}</option>`).join('')}
+          </select>
+        </div>` : ''}
+        <div class="field" style="margin-bottom:4px">
           <label>Actividad / Grupo</label>
           <select id="as-act" onchange="cargarListaExtra()">
             <option value="">— Selecciona actividad —</option>
-            ${actividades.map(a=>`<option value="${a.ID}">${esc(a.NOMBRE)}${a.CENTRO?' — '+esc(a.CENTRO):''}</option>`).join('')}
+            ${actsFiltradas.map(a=>`<option value="${a.ID}">${esc(fmtActNombre(a))}</option>`).join('')}
           </select>
         </div>
+        <div id="as-monitor-info" style="font-size:12px;color:var(--text3);margin-bottom:14px;min-height:16px"></div>
         <div class="field" style="margin-bottom:14px">
           <label>Fecha</label>
           <input id="as-fecha" type="date" value="${today}" onchange="cargarListaExtra()">
@@ -9725,34 +10469,106 @@ function asistenciasExtra() {
           <button class="btn btn-primary" style="width:100%" onclick="guardarAsistenciaExtra()">Guardar asistencia</button>
         </div>
       </div>
-      <div class="card">
-        <div class="card-title">Registros recientes</div>
-        ${yaHoy.length ? `
-          <div class="badge badge-green" style="margin-bottom:12px">✓ ${yaHoy.length} lista(s) pasadas hoy</div>
-        ` : '<p style="font-size:13px;color:var(--text3)">No hay asistencias registradas hoy.</p>'}
-        <div class="table-wrap" style="margin-top:8px">
-          <table>
-            <thead><tr><th>Fecha</th><th>Actividad</th><th>Monitor</th><th>Presentes</th></tr></thead>
-            <tbody>
-              ${(() => {
-                // Deduplicar por FECHA+ID_ACTIVIDAD (quedarse con el último de cada par)
-                const seen = new Map();
-                for (const a of DB.asistenciasExtra) seen.set(String(a.FECHA)+'|'+String(a.ID_ACTIVIDAD), a);
-                return [...seen.values()]
-                  .sort((a,b)=>String(b.FECHA||'').localeCompare(String(a.FECHA||'')))
-                  .slice(0,20)
-                  .map(a=>{
-                    const act=DB.actividades.find(x=>String(x.ID)===String(a.ID_ACTIVIDAD));
-                    const mon=DB.personal.find(p=>String(p.ID_MONITOR)===String(a.ID_MONITOR));
-                    const monNombre=mon?esc(mon.NOMBRE+(mon.APELLIDOS?' '+mon.APELLIDOS.split(' ')[0]:'')):'—';
-                    return `<tr><td>${fmtFecha(a.FECHA)}</td><td>${act?esc(act.NOMBRE):esc(a.ID_ACTIVIDAD||'—')}</td><td style="color:var(--text3)">${monNombre}</td><td><strong>${a.TOTAL_PRESENTES||0}</strong></td></tr>`;
-                  }).join('');
-              })()}
-            </tbody>
-          </table>
+      <div style="display:grid;gap:16px;align-content:start">
+        ${!esMonitor ? `
+        <div class="card">
+          <div class="card-title">Monitores asignados</div>
+          <div class="table-wrap">
+            <table style="font-size:12px">
+              <thead><tr><th>Actividad</th><th>Centro</th><th>Monitor</th></tr></thead>
+              <tbody>
+                ${actividades.map(a => {
+                  const mIds = _actMonitorIds(a);
+                  const mons = mIds.map(id => DB.personal.find(p => String(p.ID_MONITOR||'') === id)).filter(Boolean);
+                  const monHtml = mons.length
+                    ? mons.map(m => esc((m.NOMBRE||'')+(m.APELLIDOS?' '+m.APELLIDOS.split(' ')[0]:''))).join('<br>')
+                    : '<em style="color:var(--red)">sin asignar</em>';
+                  return `<tr>
+                    <td>${esc(a.NOMBRE)}</td>
+                    <td style="color:var(--text3);white-space:nowrap">${esc(a.CENTRO||'—')}</td>
+                    <td${!mons.length?' style="color:var(--red)"':''}>${monHtml}</td>
+                  </tr>`;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>` : ''}
+        <div class="card">
+          <div class="card-title">Registros recientes</div>
+          ${yaHoy.length ? `
+            <div class="badge badge-green" style="margin-bottom:12px">✓ ${yaHoy.length} lista(s) pasadas hoy</div>
+          ` : '<p style="font-size:13px;color:var(--text3)">No hay asistencias registradas hoy.</p>'}
+          <div class="table-wrap" style="margin-top:8px">
+            <table>
+              <thead><tr><th>Fecha</th><th>Actividad</th><th>Monitor</th><th>Presentes</th></tr></thead>
+              <tbody>
+                ${(() => {
+                  const seen = new Map();
+                  for (const a of DB.asistenciasExtra) seen.set(String(a.FECHA)+'|'+String(a.ID_ACTIVIDAD), a);
+                  return [...seen.values()]
+                    .sort((a,b)=>String(b.FECHA||'').localeCompare(String(a.FECHA||'')))
+                    .slice(0,20)
+                    .map(a=>{
+                      const act=DB.actividades.find(x=>String(x.ID)===String(a.ID_ACTIVIDAD));
+                      const mon=DB.personal.find(p=>String(p.ID_MONITOR)===String(a.ID_MONITOR));
+                      const monNombre=mon?esc(mon.NOMBRE+(mon.APELLIDOS?' '+mon.APELLIDOS.split(' ')[0]:'')):'—';
+                      return `<tr><td>${fmtFecha(a.FECHA)}</td><td>${act?esc(act.NOMBRE):esc(a.ID_ACTIVIDAD||'—')}</td><td style="color:var(--text3)">${monNombre}</td><td><strong>${a.TOTAL_PRESENTES||0}</strong></td></tr>`;
+                    }).join('');
+                })()}
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
     </div>`);
+}
+
+window._asistSetCentro = function(v) {
+  _asistExtraCentro = v;
+  const isMonitor = currentUser?.rol === 'MONITOR';
+  const todas = DB.actividades.filter(a =>
+    esExtraescolar(a.LINEA) && String(a.ACTIVA||'').toUpperCase().startsWith('S') &&
+    (!isMonitor || _esMonitorDeAct(a, currentUser?.id))
+  );
+  const filtradas = todas.filter(a => !v || (a.CENTRO||'').trim() === v);
+  const actSel = document.getElementById('as-act');
+  if (actSel) {
+    actSel.innerHTML = '<option value="">— Selecciona actividad —</option>'
+      + filtradas.map(a => `<option value="${a.ID}">${esc(fmtActNombre(a))}</option>`).join('');
+    actSel.value = '';
+  }
+  const cont = document.getElementById('lista-alumnos-extra');
+  if (cont) cont.innerHTML = '<p style="color:var(--text3);font-size:13px">Selecciona una actividad para ver el listado.</p>';
+  const wrap = document.getElementById('as-guardar-wrap');
+  if (wrap) wrap.style.display = 'none';
+  const info = document.getElementById('as-monitor-info');
+  if (info) info.innerHTML = '';
+};
+
+async function _repararInscEventos() {
+  const btn = document.querySelector('[onclick="_repararInscEventos()"]');
+  if (btn) { btn.disabled = true; btn.textContent = 'Reactivando…'; }
+  const candidatas = DB.inscripciones.filter(i => {
+    if (String(i.TIPO_PRECIO||'').toUpperCase() !== 'PAGO_ÚNICO') return false;
+    if (String(i.ESTADO||'').toUpperCase() !== 'BAJA') return false;
+    const act = DB.actividades.find(a => String(a.ID) === String(i.ID_ACTIVIDAD));
+    if (!act) return false;
+    if (esDiaSueltoGenerico(act.NOMBRE||'')) return false;
+    if (!esExtraescolar(act.LINEA||'')) return false;
+    if (String(act.ACTIVA||'').toUpperCase().startsWith('S') === false) return false;
+    return true;
+  });
+  let ok = 0;
+  for (const i of candidatas) {
+    try {
+      await writeToSheet('INSCRIPCIONES', { ESTADO: 'ACTIVA', FECHA_BAJA: '' }, i.ID_INSCRIPCION || i.ID);
+      i.ESTADO = 'ACTIVA'; i.FECHA_BAJA = '';
+      ok++;
+    } catch(_) {}
+  }
+  showToast(`${ok} inscripción${ok!==1?'es':''} reactivada${ok!==1?'s':''}`);
+  await loadAllData();
+  asistenciasExtra();
 }
 
 function cargarListaExtra() {
@@ -9760,6 +10576,27 @@ function cargarListaExtra() {
   const fecha  = document.getElementById('as-fecha')?.value;
   const cont   = document.getElementById('lista-alumnos-extra');
   const wrap   = document.getElementById('as-guardar-wrap');
+
+  // Mostrar monitor asignado a la actividad seleccionada
+  const monInfoEl = document.getElementById('as-monitor-info');
+  if (monInfoEl) {
+    if (actId) {
+      const actObjM = DB.actividades.find(a => String(a.ID) === actId);
+      const mIds = _actMonitorIds(actObjM);
+      const mons = mIds.map(id => DB.personal.find(p => String(p.ID_MONITOR||'') === id)).filter(Boolean);
+      if (mons.length) {
+        const names = mons.map(m => esc((m.NOMBRE||'')+(m.APELLIDOS?' '+m.APELLIDOS.split(' ')[0]:''))).join(' · ');
+        monInfoEl.innerHTML = `👤 ${mons.length > 1 ? 'Monitores' : 'Monitor'}: <strong>${names}</strong>`;
+      } else if (mIds.length) {
+        monInfoEl.innerHTML = `<span style="color:var(--amber)">⚠️ Monitor no encontrado en la base de datos</span>`;
+      } else {
+        monInfoEl.innerHTML = `<span style="color:var(--red)">⚠️ Sin monitor asignado</span>`;
+      }
+    } else {
+      monInfoEl.innerHTML = '';
+    }
+  }
+
   if (!actId || !cont) return;
 
   const diaHoy = fecha ? sinTildes(diaDeSemana(fecha)) : '';
@@ -9792,11 +10629,15 @@ function cargarListaExtra() {
   const actSelObj  = DB.actividades.find(a => String(a.ID) === actId);
   const mundoAct = (a) => esFutbol(a?.LINEA||a?.NOMBRE||'') ? 'FUTBOL' : 'EXTRA';
   const mundoSel = mundoAct(actSelObj);
+  const centroDeLaAct = actSelObj?.CENTRO || '';
+  // Helper: si la actividad tiene centro definido, solo coincide con el mismo centro
+  const mismoCentro = (a) => !centroDeLaAct || !a?.CENTRO || a.CENTRO === centroDeLaAct;
 
-  // 2. Alumnos con bono de usos genérico del mismo mundo
-  const actsBono = DB.actividades.filter(a =>
-    esBonoUsos(a.NOMBRE||'') && mundoAct(a) === mundoSel
-  );
+  // 2. Alumnos con bono de usos genérico — solo en pases de lista de recogida
+  const actSelEsRecogida = /recogida/i.test(sinTildes(actSelObj?.NOMBRE||''));
+  const actsBono = actSelEsRecogida ? DB.actividades.filter(a =>
+    esBonoUsos(a.NOMBRE||'') && mundoAct(a) === mundoSel && mismoCentro(a)
+  ) : [];
   const inscsBono = DB.inscripciones.filter(i => {
     if (!activaEnFecha(i)) return false;
     if (idsDirectos.has(String(i.ID_ALUMNO))) return false;
@@ -9816,7 +10657,7 @@ function cargarListaExtra() {
     if (String(i.TIPO_PRECIO||'').toUpperCase() !== 'PAGO_ÚNICO') return false;
     if (String(i.ID_ACTIVIDAD) === actId) return false; // ya en grupo 1
     const actInsc = DB.actividades.find(a => String(a.ID) === String(i.ID_ACTIVIDAD));
-    return mundoAct(actInsc) === mundoSel;
+    return mundoAct(actInsc) === mundoSel && mismoCentro(actInsc);
   });
   // actsSueltas sigue disponible para el badge visual
   const actsSueltas = DB.actividades.filter(a =>
@@ -10424,9 +11265,23 @@ function listados() {
   'use strict';
   const canEdit = false; // módulo siempre de solo lectura
 
-  // Actividades extraescolares activas, ordenadas alfabéticamente
+  // Centros escolares disponibles
+  const centrosLst = [...new Set(
+    (DB.alumnos||[]).map(a=>(a.CENTRO||'').trim()).filter(c=>c&&esCentroEscolar(c))
+  )].sort((a,b)=>a.localeCompare(b,'es'));
+
+  // IDs de actividades con inscripciones activas en el centro seleccionado
+  const actIdsEnCentro = _lstFiltCentro
+    ? new Set((DB.inscripciones||[])
+        .filter(i => String(i.ESTADO||'').toUpperCase()==='ACTIVA')
+        .filter(i => { const a=(DB.alumnos||[]).find(x=>String(x.ID_ALUMNO)===String(i.ID_ALUMNO)); return a&&(a.CENTRO||'').trim()===_lstFiltCentro; })
+        .map(i => String(i.ID_ACTIVIDAD)))
+    : null;
+
+  // Actividades extraescolares activas, filtradas por centro si procede
   const actsDisp = (DB.actividades || [])
-    .filter(a => esExtraescolar(a.LINEA||'') && String(a.ACTIVO||'S').toUpperCase().startsWith('S'))
+    .filter(a => esExtraescolar(a.LINEA||'') && String(a.ACTIVO||'S').toUpperCase().startsWith('S')
+      && (!actIdsEnCentro || actIdsEnCentro.has(String(a.ID))))
     .sort((a,b) => (a.NOMBRE||'').localeCompare(b.NOMBRE||'','es'));
 
   // Estado: qué actividades están seleccionadas (por defecto todas)
@@ -10441,6 +11296,7 @@ function listados() {
     return sortAlumnos((DB.alumnos||[]).filter(a =>
       ids.has(String(a.ID_ALUMNO)) &&
       String(a.ACTIVO||'S').toUpperCase().startsWith('S') &&
+      (!_lstFiltCentro || (a.CENTRO||'').trim()===_lstFiltCentro) &&
       (!isAmpa() || !currentUser?.ampaId || _centroAmpaMatch(a.CENTRO, currentUser.ampaId))
     ));
   }
@@ -10551,8 +11407,23 @@ function listados() {
   document.getElementById('topbar-actions').innerHTML = '';
   topbarBtn('↓ Descargar PDF', () => window._lstDescargarPDF(), 'btn-secondary');
 
+  const chipC = (lbl, val) => {
+    const act = _lstFiltCentro === val;
+    return `<button type="button" onclick="window._lstSetCentro('${val.replace(/'/g,"\\'")}')"`
+      +` style="padding:4px 14px;border:1.5px solid ${act?'var(--accent)':'var(--border2)'};border-radius:20px;`
+      +`background:${act?'var(--accent)':'var(--bg2)'};color:${act?'#fff':'var(--text)'};`
+      +`cursor:pointer;font-size:12px;font-weight:${act?'600':'400'}">${esc(lbl)}</button>`;
+  };
+  const centroChipsHtml = centrosLst.length > 1
+    ? `<div style="margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid var(--border)">
+        <span style="font-size:11px;font-weight:700;color:var(--text3);text-transform:uppercase;letter-spacing:.06em;margin-right:8px">Centro</span>
+        ${chipC('Todos','')}${centrosLst.map(c=>chipC(c,c)).join('')}
+       </div>`
+    : '';
+
   render(`<div style="display:grid;gap:14px">
     <div class="card" style="padding:12px 16px">
+      ${centroChipsHtml}
       <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap">
         <span style="font-size:11px;font-weight:700;color:var(--text3);text-transform:uppercase;letter-spacing:.06em">Filtrar actividades</span>
         <button class="btn btn-sm btn-secondary" onclick="window._listadosTodos(true)" style="font-size:11px;padding:2px 8px">Todas</button>
@@ -10564,6 +11435,7 @@ function listados() {
   </div>`);
 
   window._listadosTodos = toggleAll;
+  window._lstSetCentro  = function(v) { _lstFiltCentro = v; listados(); };
   renderContent();
 }
 
@@ -11546,7 +12418,7 @@ async function _guardarListaEnModal(sesionId, fecha) {
 // ══════════════════════════════════════════════════════════════════════════
 //  MÓDULO: AUSENCIAS (personal)
 // ══════════════════════════════════════════════════════════════════════════
-function ausencias() {
+function ausencias(filtr, trabFiltro) {
   document.getElementById('topbar-actions').innerHTML = '';
   const canEdit = isAdmin();
   const canView = canEdit || isAmpa() || isMonitor() || isEntrenador();
