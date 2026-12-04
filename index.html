@@ -5356,12 +5356,12 @@ function modalPago(p) {
           <select id="p-pagext-sel" onchange="onPagExtChange()">
             <option value="">— Selecciona o crea nuevo —</option>
             ${opsPagExt}
-            <option value="__nuevo__" ${!pagExtId&&modoInicial==='externo'?'selected':''}>➕ Nuevo pagador…</option>
+            <option value="__nuevo__" ${!pagExtId&&isNew?'selected':''}>➕ Nuevo pagador…</option>
           </select>
         </div>
       </div>
       <!-- Ficha del pagador (readonly si existente, editable si nuevo) -->
-      <div id="p-pagext-ficha" class="span2" style="display:${pagExtId||(!pagExtId&&modoInicial==='externo')?'grid':'none'};grid-template-columns:1fr 1fr;gap:10px;padding:10px 12px;border-radius:6px;border:1px solid var(--border2);background:var(--bg2);font-size:13px">
+      <div id="p-pagext-ficha" class="span2" style="display:${pagExtId||(isNew&&!pagExtId&&modoInicial==='externo')?'grid':'none'};grid-template-columns:1fr 1fr;gap:10px;padding:10px 12px;border-radius:6px;border:1px solid var(--border2);background:var(--bg2);font-size:13px">
         <div class="field" style="margin:0">
           <label>Razón social / Nombre <span class="req">*</span></label>
           <input id="p-pext-nombre" placeholder="AMPA CEIP San Matías…" value="${esc(DB.pagadoresExternos.find(x=>String(x.ID)===String(pagExtId))?.RAZON_SOCIAL||'')}">
