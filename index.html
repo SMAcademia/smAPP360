@@ -4846,8 +4846,6 @@ function autorellenarPago(mantenerImportes) {
       if (otraRec && pt && pw) {
         pt.checked = true;
         pw.style.display = '';
-        const t2 = document.getElementById('p-segundo-toggle');
-        if (t2) { t2.checked = false; toggleSegundoPago(); }
         const packSel = document.getElementById('p-insc-pack');
         if (packSel) {
           packSel.innerHTML = '<option value="">— Selecciona —</option>' + _opcionesInscPago(aluId, '', '', insc1Id);
@@ -5452,11 +5450,6 @@ function toggleSegundoPago() {
   const show = document.getElementById('p-segundo-toggle')?.checked;
   const wrap = document.getElementById('p-segundo-wrap');
   if (wrap) wrap.style.display = show ? '' : 'none';
-  if (show) {
-    // Excluyente con pack
-    const pt = document.getElementById('p-pack-toggle');
-    if (pt) { pt.checked = false; const pw = document.getElementById('p-pack-wrap'); if (pw) pw.style.display='none'; }
-  }
 }
 
 function actualizarInscPago2() {
@@ -5496,9 +5489,6 @@ function togglePackInsc() {
   if (!wrap) return;
   wrap.style.display = show ? '' : 'none';
   if (show) {
-    // Desactivar el toggle de segundo alumno (excluyentes)
-    const t2 = document.getElementById('p-segundo-toggle');
-    if (t2) { t2.checked = false; toggleSegundoPago(); }
     const aluId   = document.getElementById('p-alu')?.value || '';
     const insc1   = document.getElementById('p-insc')?.value || '';
     const sel     = document.getElementById('p-insc-pack');
