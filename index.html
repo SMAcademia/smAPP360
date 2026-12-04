@@ -5168,7 +5168,9 @@ function modalPago(p) {
   let pagExtId = p.ID_PAGADOR_EXT || '';
   if (!pagExtId && !isNew && modoInicial === 'externo') {
     const tipo = tipoExtInicial.toUpperCase();
-    const matches = (DB.pagadoresExternos||[]).filter(x =>
+    // Primero por campo TIPO exacto, luego por nombre como fallback
+    let matches = (DB.pagadoresExternos||[]).filter(x => String(x.TIPO||'').toUpperCase() === tipo);
+    if (!matches.length) matches = (DB.pagadoresExternos||[]).filter(x =>
       String(x.RAZON_SOCIAL||x.NOMBRE||'').toUpperCase().includes(tipo)
     );
     if (matches.length === 1) pagExtId = matches[0].ID || '';
@@ -5728,9 +5730,10 @@ async function guardarPago(id) {
         const newPeId  = 'PE-' + String(nextNum).padStart(3, '0');
         const email    = document.getElementById('p-pext-email')?.value.trim() || '';
         const tel      = document.getElementById('p-pext-tel')?.value.trim() || '';
-        await writeToSheet('PAGADORES_EXTERNOS', { ID: newPeId, RAZON_SOCIAL: razonSocial, CIF: cif, EMAIL: email, TELEFONO: tel });
+        const tipo     = document.getElementById('p-tipo-ext')?.value || 'EXTERNO';
+        await writeToSheet('PAGADORES_EXTERNOS', { ID: newPeId, TIPO: tipo, RAZON_SOCIAL: razonSocial, CIF: cif, EMAIL: email, TELEFONO: tel });
         pagExtId = newPeId;
-        DB.pagadoresExternos.push({ ID: newPeId, RAZON_SOCIAL: razonSocial, CIF: cif, EMAIL: email, TELEFONO: tel });
+        DB.pagadoresExternos.push({ ID: newPeId, TIPO: tipo, RAZON_SOCIAL: razonSocial, CIF: cif, EMAIL: email, TELEFONO: tel });
       } catch(e) {
         showToast('Error al crear pagador: '+(e.message||e), 'error');
         if (btn) { btn.disabled=false; btn.textContent='Guardar'; } return;
@@ -9420,6 +9423,15 @@ function modalPagadorExterno(id) {
         <input id="pext-nombre" value="${esc(pe?.RAZON_SOCIAL||pe?.NOMBRE||'')}" placeholder="AMPA CEIP San Matías…">
       </div>
       <div class="form-group">
+        <label>Tipo</label>
+        <select id="pext-tipo">
+          <option value="AMPA"       ${(pe?.TIPO||'AMPA')==='AMPA'?'selected':''}>AMPA</option>
+          <option value="CLUB"       ${pe?.TIPO==='CLUB'?'selected':''}>Club deportivo</option>
+          <option value="ENTRENADOR" ${pe?.TIPO==='ENTRENADOR'?'selected':''}>Entrenador</option>
+          <option value="EXTERNO"    ${pe?.TIPO==='EXTERNO'?'selected':''}>Otro externo</option>
+        </select>
+      </div>
+      <div class="form-group">
         <label>CIF / NIF *</label>
         <input id="pext-cif" value="${esc(pe?.CIF||'')}" placeholder="G12345678">
       </div>
@@ -9448,6 +9460,7 @@ async function guardarPagadorExterno(id) {
   if (!cif)    { showToast('El CIF/NIF es obligatorio', 'error'); return; }
 
   const row = {
+    TIPO:         document.getElementById('pext-tipo')?.value || 'EXTERNO',
     RAZON_SOCIAL: nombre,
     CIF:          cif,
     EMAIL:        document.getElementById('pext-email')?.value.trim() || '',
