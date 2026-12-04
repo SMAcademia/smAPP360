@@ -5164,8 +5164,15 @@ function modalPago(p) {
     ? '<option value="">— Selecciona —</option>' + _opcionesInscPago(String(p.ID_ALUMNO), p.ID_INSCRIPCION||'', p.ID_INSCRIPCION||'')
     : '<option value="">— Selecciona primero un alumno —</option>';
 
-  // Para externo: leer pagador de ID_PAGADOR_EXT o fallback a NOTAS legacy
-  const pagExtId = p.ID_PAGADOR_EXT || '';
+  // Para externo: leer pagador de ID_PAGADOR_EXT; si vacío en edición, auto-match por nombre
+  let pagExtId = p.ID_PAGADOR_EXT || '';
+  if (!pagExtId && !isNew && modoInicial === 'externo') {
+    const tipo = tipoExtInicial.toUpperCase();
+    const matches = (DB.pagadoresExternos||[]).filter(x =>
+      String(x.RAZON_SOCIAL||x.NOMBRE||'').toUpperCase().includes(tipo)
+    );
+    if (matches.length === 1) pagExtId = matches[0].ID || '';
+  }
   const notasResto = modoInicial==='externo'
     ? (p.NOTAS||'').replace(/^Pagador:[^\n]*\n?/,'').trim()
     : (p.NOTAS||'');
