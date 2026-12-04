@@ -4747,9 +4747,12 @@ function _opcionesInscPago(aluId, selId, forceId, excludeId) {
   const activas = todas.filter(i => String(i.ESTADO||'').toUpperCase() === 'ACTIVA');
   const bajas   = todas.filter(i => String(i.ESTADO||'').toUpperCase() !== 'ACTIVA');
 
-  // Pack virtual: alumno con AMBAS recogidas (temprana + tardía) → 25€ c/u, sin dto. hermano
+  // Pack virtual: detectar con TODAS las activas del alumno (incl. la excluida del display)
   const _actOf = i => DB.actividades.find(a => String(a.ID) === String(i.ID_ACTIVIDAD));
-  const recActivas = activas.filter(i => { const a=_actOf(i); return a && /recogida/i.test(sinTildes(a.NOMBRE||'')); });
+  const _todasAct = DB.inscripciones.filter(i =>
+    String(i.ID_ALUMNO) === String(aluId) && String(i.ESTADO||'').toUpperCase() === 'ACTIVA'
+  );
+  const recActivas = _todasAct.filter(i => { const a=_actOf(i); return a && /recogida/i.test(sinTildes(a.NOMBRE||'')); });
   const _hasVP = recActivas.some(i=>/temprana/i.test(sinTildes(_actOf(i)?.NOMBRE||''))) &&
                  recActivas.some(i=>/tard/i.test(sinTildes(_actOf(i)?.NOMBRE||'')));
   const packRecIds = _hasVP ? new Set(recActivas.map(i=>String(i.ID_INSCRIPCION))) : new Set();
@@ -4821,6 +4824,41 @@ function autorellenarPago(mantenerImportes) {
     set('p-fact', o.dataset.importe || '');
     set('p-desc', o.dataset.desc    || '');
     set('p-neto', o.dataset.neto    || '');
+  }
+
+  // Auto-detectar pack virtual: si esta inscripción es una recogida y el alumno tiene la otra → activar pack
+  if (!mantenerImportes) {
+    const aluId   = document.getElementById('p-alu')?.value || '';
+    const insc1Id = sel.value;
+    const insc1   = DB.inscripciones.find(i => String(i.ID_INSCRIPCION||i.ID||'') === insc1Id);
+    const act1    = insc1 && DB.actividades.find(a => String(a.ID) === String(insc1?.ID_ACTIVIDAD||''));
+    const esRec1  = act1 && /recogida/i.test(sinTildes(act1.NOMBRE||''));
+    if (esRec1 && aluId) {
+      const otraRec = DB.inscripciones.find(i => {
+        if (String(i.ID_ALUMNO) !== String(aluId)) return false;
+        if (String(i.ESTADO||'').toUpperCase() !== 'ACTIVA') return false;
+        if (String(i.ID_INSCRIPCION||i.ID||'') === insc1Id) return false;
+        const a = DB.actividades.find(a2 => String(a2.ID) === String(i.ID_ACTIVIDAD));
+        return a && /recogida/i.test(sinTildes(a.NOMBRE||''));
+      });
+      const pt = document.getElementById('p-pack-toggle');
+      const pw = document.getElementById('p-pack-wrap');
+      if (otraRec && pt && pw) {
+        pt.checked = true;
+        pw.style.display = '';
+        const t2 = document.getElementById('p-segundo-toggle');
+        if (t2) { t2.checked = false; toggleSegundoPago(); }
+        const packSel = document.getElementById('p-insc-pack');
+        if (packSel) {
+          packSel.innerHTML = '<option value="">— Selecciona —</option>' + _opcionesInscPago(aluId, '', '', insc1Id);
+          packSel.value = String(otraRec.ID_INSCRIPCION||otraRec.ID||'');
+          autorellenarPackInsc();
+        }
+      } else if (!otraRec && pt) {
+        pt.checked = false;
+        if (pw) pw.style.display = 'none';
+      }
+    }
   }
 }
 
