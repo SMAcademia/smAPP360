@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>SM Academia — Sistema 360°</title>
-<meta name="app-version" content="2.2.0-20261204">
+<meta name="app-version" content="2.2.1-20261204">
 <script>
 // Eliminar service workers heredados y limpiar caché antigua
 if ('serviceWorker' in navigator) {
@@ -5866,19 +5866,18 @@ async function guardarPago(id) {
   const yaFacturado   = !!(pagoExistente?.ID_FACTURA);
   const debeAutoFac   = String(row.ESTADO||'').toUpperCase() === 'PAGADO' && !yaFacturado;
 
-  const saves = [writeToSheet('PAGOS', row, id)];
-  if (rowPack)  saves.push(writeToSheet('PAGOS', rowPack, null));
-  if (row2)     saves.push(writeToSheet('PAGOS', row2, null));
-  if (row2Pack) saves.push(writeToSheet('PAGOS', row2Pack, null));
-  const _nSaves = saves.length;
+  const allRowsToSave = [row, rowPack, row2, row2Pack].filter(Boolean);
+  const _nSaves = allRowsToSave.length;
+  const saves = allRowsToSave.map((r, i) => writeToSheet('PAGOS', r, i === 0 ? id : null));
   Promise.all(saves)
     .then(async (results) => {
       const savedPagoId = id || (results[0]?.id || '');
+      const allPagoIds  = allRowsToSave.map((_, i) => i === 0 ? (id || results[0]?.id || '') : (results[i]?.id || '')).filter(Boolean);
       showToast(id ? 'Pago actualizado' : (_nSaves > 1 ? `${_nSaves} pagos registrados` : 'Pago registrado'));
       closeModal();
       if (debeAutoFac && savedPagoId) {
         try {
-          const facId = await _autoCrearFactura({ ...row, ID_PAGO: savedPagoId }, savedPagoId);
+          const facId = await _autoCrearFactura(allRowsToSave, allPagoIds);
           showToast(`Factura ${facId} generada automáticamente`, 'success');
         } catch(e) {
           console.error('Auto-factura error:', e);
@@ -7497,7 +7496,12 @@ function calcTotalFac() {
   const tEl = document.getElementById('fac-total'); if(tEl) tEl.value = total.toFixed(2);
 }
 
-async function _autoCrearFactura(pago, pagoId) {
+async function _autoCrearFactura(pagosArg, pagoIdsArg) {
+  // Normalizar a arrays (compatibilidad con llamadas con objeto único)
+  const pagos   = Array.isArray(pagosArg) ? pagosArg : [pagosArg];
+  const pagoIds = Array.isArray(pagoIdsArg) ? pagoIdsArg : [pagoIdsArg];
+  const pago    = pagos[0];
+
   const esExterno = LINEAS_EXT.includes(pago.LINEA);
   const metodosMap = {
     BIZUM: 'Bizum', TRANSFERENCIA: 'Transferencia bancaria',
@@ -7525,12 +7529,14 @@ async function _autoCrearFactura(pago, pagoId) {
   }
 
   const serie         = 'SM';
-  const baseImponible = parseFloat(pago.IMPORTE || pago.TOTAL_ESPERADO || 0);
-  const descuento     = parseFloat(pago.DESC_EUR || 0) || 0;
+  // Sumar todos los conceptos de la factura
+  const baseImponible = Math.round(pagos.reduce((s,p) => s + parseFloat(p.IMPORTE || p.TOTAL_ESPERADO || 0), 0) * 100) / 100;
+  const descuento     = Math.round(pagos.reduce((s,p) => s + (parseFloat(p.DESC_EUR || 0) || 0), 0) * 100) / 100;
   const total         = parseFloat(Math.max(0, baseImponible - descuento).toFixed(2));
   const fecha         = new Date().toISOString().slice(0,10);
   const mes           = pago.MES ? ` — ${pago.MES}` : '';
-  const concepto      = `${pago.SERVICIO||'Servicio'}${mes}`;
+  const conceptos     = [...new Set(pagos.map(p => p.SERVICIO || 'Servicio'))];
+  const concepto      = conceptos.join(' + ') + mes;
   const formaPago     = metodosMap[String(pago.MÉTODO||'').toUpperCase()] || '';
 
   // Número de factura (reserva en memoria primero para evitar duplicados)
@@ -7570,7 +7576,8 @@ async function _autoCrearFactura(pago, pagoId) {
   };
 
   await writeToSheet('FACTURAS', row, null);
-  await writeToSheet('PAGOS', { ID_FACTURA: numFac }, pagoId);
+  // Vincular TODOS los pagos de esta operación a la misma factura
+  await Promise.all(pagoIds.filter(Boolean).map(pid => writeToSheet('PAGOS', { ID_FACTURA: numFac }, pid)));
 
   // Sustituir la entrada reservada por la real
   const idx = DB.facturas.findIndex(f => f.ID_FACTURA === numFac && f._reservado);
