@@ -5364,19 +5364,19 @@ function modalPago(p) {
       <div id="p-pagext-ficha" class="span2" style="display:${pagExtId||(!pagExtId&&modoInicial==='externo')?'grid':'none'};grid-template-columns:1fr 1fr;gap:10px;padding:10px 12px;border-radius:6px;border:1px solid var(--border2);background:var(--bg2);font-size:13px">
         <div class="field" style="margin:0">
           <label>Razón social / Nombre <span class="req">*</span></label>
-          <input id="p-pext-nombre" placeholder="AMPA CEIP San Matías…" value="${esc(DB.pagadoresExternos.find(x=>String(x.ID)===pagExtId)?.RAZON_SOCIAL||'')}">
+          <input id="p-pext-nombre" placeholder="AMPA CEIP San Matías…" value="${esc(DB.pagadoresExternos.find(x=>String(x.ID)===String(pagExtId))?.RAZON_SOCIAL||'')}">
         </div>
         <div class="field" style="margin:0">
           <label>CIF / NIF <span class="req">*</span></label>
-          <input id="p-pext-cif" placeholder="B12345678" value="${esc(DB.pagadoresExternos.find(x=>String(x.ID)===pagExtId)?.CIF||'')}">
+          <input id="p-pext-cif" placeholder="B12345678" value="${esc(DB.pagadoresExternos.find(x=>String(x.ID)===String(pagExtId))?.CIF||'')}">
         </div>
         <div class="field" style="margin:0">
           <label>Email</label>
-          <input id="p-pext-email" type="email" placeholder="contacto@ampa.es" value="${esc(DB.pagadoresExternos.find(x=>String(x.ID)===pagExtId)?.EMAIL||'')}">
+          <input id="p-pext-email" type="email" placeholder="contacto@ampa.es" value="${esc(DB.pagadoresExternos.find(x=>String(x.ID)===String(pagExtId))?.EMAIL||'')}">
         </div>
         <div class="field" style="margin:0">
           <label>Teléfono</label>
-          <input id="p-pext-tel" placeholder="600 000 000" value="${esc(DB.pagadoresExternos.find(x=>String(x.ID)===pagExtId)?.TELEFONO||'')}">
+          <input id="p-pext-tel" placeholder="600 000 000" value="${esc(DB.pagadoresExternos.find(x=>String(x.ID)===String(pagExtId))?.TELEFONO||'')}">
         </div>
       </div>
       <input type="hidden" id="p-pagext-id" value="${esc(pagExtId)}">
@@ -5435,6 +5435,7 @@ function modalPago(p) {
     `<button class="btn btn-secondary" onclick="closeModal()">Cancelar</button>
      <button class="btn btn-primary" onclick="guardarPago(${isNew?'null':`'${id}'`})">Guardar</button>`
   );
+  if (pagExtId) onPagExtChange();
 }
 
 function onPagExtChange() {
