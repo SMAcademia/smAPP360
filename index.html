@@ -7338,6 +7338,7 @@ function facturas() {
   document.getElementById('topbar-actions').innerHTML = '';
   if (!isAdmin()) { render('<div class="stub"><div class="stub-icon">🔒</div><h2>Acceso restringido</h2><p>Solo administradores.</p></div>'); return; }
   topbarBtn('+ Nueva factura', () => modalFactura());
+  topbarBtn('🔧 Reparar mes', () => _repararFacturasMes());
   topbarBtn('↓ PDF lista', () => {
     const totalF = DB.facturas.reduce((s,f)=>s+(parseFloat(f.TOTAL)||0),0);
     const cobF   = DB.facturas.filter(f=>String(f.ESTADO_AEAT||'').toUpperCase()==='COBRADA').reduce((s,f)=>s+(parseFloat(f.TOTAL)||0),0);
@@ -7625,6 +7626,108 @@ async function _enviarAvisoFactura(numFac, total, clienteNombre, esExterno, pago
       total:  total.toFixed(2),
     }),
   });
+}
+
+async function _repararFacturasMes() {
+  const mesFiltro = new Date().toISOString().slice(0,7); // e.g. 2026-12
+
+  const _getCli = p => {
+    if (p.ID_CLIENTE) return String(p.ID_CLIENTE);
+    if (p.ID_ALUMNO) {
+      const a = DB.alumnos.find(x => String(x.ID_ALUMNO) === String(p.ID_ALUMNO));
+      return a?.ID_CLIENTE ? String(a.ID_CLIENTE) : '';
+    }
+    return '';
+  };
+
+  const repairs = [];
+
+  for (const fac of (DB.facturas||[])) {
+    if (fac._reservado || String(fac.ESTADO||'').toUpperCase() === 'ANULADA') continue;
+
+    // Pagos ya vinculados a esta factura
+    const vinculados = (DB.pagos||[]).filter(p => String(p.ID_FACTURA||'') === String(fac.ID_FACTURA));
+    if (vinculados.length === 0) continue;
+
+    // Solo facturas del mes en curso
+    const mesFac = String(vinculados[0]?.MES||'').trim();
+    if (!mesFac.startsWith(mesFiltro)) continue;
+
+    const cliId = _getCli(vinculados[0]);
+    if (!cliId) continue;
+
+    // Pagos del mismo cliente+mes sin factura
+    const sinVincular = (DB.pagos||[]).filter(p => {
+      if (p.ID_FACTURA) return false;
+      if (String(p.ESTADO||'').toUpperCase() === 'ANULADO') return false;
+      return _getCli(p) === cliId && String(p.MES||'').trim() === mesFac;
+    });
+
+    // Total correcto sumando todos
+    const todos = [...vinculados, ...sinVincular];
+    const nuevaBase = Math.round(todos.reduce((s,p) => s + parseFloat(p.IMPORTE||p.TOTAL_ESPERADO||0), 0) * 100) / 100;
+    const nuevoDesc = Math.round(todos.reduce((s,p) => s + (parseFloat(p.DESC_EUR||0)||0), 0) * 100) / 100;
+    const nuevoTotal = parseFloat(Math.max(0, nuevaBase - nuevoDesc).toFixed(2));
+    const nuevoConcepto = [...new Set(todos.map(p => p.SERVICIO||'Servicio'))].join(' + ') + (mesFac ? ` — ${mesFac}` : '');
+    const totalActual = parseFloat(fac.TOTAL||0);
+
+    if (sinVincular.length > 0 || Math.abs(nuevoTotal - totalActual) > 0.01) {
+      repairs.push({
+        facId: String(fac.ID_FACTURA),
+        sinVincularIds: sinVincular.map(p => String(p.ID_PAGO||p.ID||'')).filter(Boolean),
+        sinVincularDesc: sinVincular.map(p => `${esc(p.SERVICIO||'?')} ${fmtEur(parseFloat(p.TOTAL_ESPERADO||0))}`),
+        nuevoTotal, nuevaBase, nuevoDesc, nuevoConcepto, totalActual,
+      });
+    }
+  }
+
+  if (repairs.length === 0) {
+    showToast('No se encontraron facturas a reparar en ' + mesFiltro, 'info');
+    return;
+  }
+
+  const preview = repairs.map(r => `
+    <div style="padding:10px 12px;border:1px solid var(--border2);border-radius:8px;margin-bottom:8px;font-size:13px">
+      <strong>${esc(r.facId)}</strong>
+      ${r.sinVincularDesc.length ? `<div style="color:var(--text2);margin-top:4px">+ vincular: ${r.sinVincularDesc.join(', ')}</div>` : ''}
+      <div style="margin-top:4px">Total: <span style="color:var(--text3)">${fmtEur(r.totalActual)}</span> → <strong>${fmtEur(r.nuevoTotal)}</strong></div>
+    </div>`).join('');
+
+  const repsJson = JSON.stringify(repairs.map(r => ({
+    facId: r.facId, sinVincularIds: r.sinVincularIds,
+    nuevoTotal: r.nuevoTotal, nuevaBase: r.nuevaBase, nuevoDesc: r.nuevoDesc, nuevoConcepto: r.nuevoConcepto,
+  })));
+
+  openModal('Reparar facturas — ' + mesFiltro,
+    `<p style="font-size:13px;color:var(--text2);margin-bottom:12px">${repairs.length} factura(s) con conceptos no vinculados:</p>${preview}`,
+    `<button class="btn btn-primary" id="btn-reparar" onclick='_ejecutarReparacion(${repsJson.replace(/'/g,"&#39;")})'>Aplicar corrección</button>
+     <button class="btn btn-secondary" onclick="closeModal()">Cancelar</button>`
+  );
+}
+
+async function _ejecutarReparacion(repairs) {
+  const btn = document.getElementById('btn-reparar');
+  if (btn) { btn.disabled = true; btn.textContent = 'Reparando…'; }
+  try {
+    for (const r of repairs) {
+      for (const pid of r.sinVincularIds) {
+        await writeToSheet('PAGOS', { ID_FACTURA: r.facId }, pid);
+      }
+      await writeToSheet('FACTURAS', {
+        TOTAL:          r.nuevoTotal,
+        BASE_IMPONIBLE: r.nuevaBase,
+        DESCUENTO:      r.nuevoDesc || undefined,
+        CONCEPTO:       r.nuevoConcepto,
+      }, r.facId);
+    }
+    await loadAllData();
+    closeModal();
+    showToast(`${repairs.length} factura(s) reparadas`, 'success');
+    facturas();
+  } catch(e) {
+    showToast('Error: ' + (e.message||e), 'error');
+    if (btn) { btn.disabled = false; btn.textContent = 'Aplicar corrección'; }
+  }
 }
 
 async function saveFactura(isNew, id) {
