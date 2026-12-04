@@ -4863,6 +4863,7 @@ function autorellenarPago(mantenerImportes) {
 const LINEAS_EXT = ['AMPA','CLUB','ENTRENADOR','EXTERNO'];
 let _pgFiltro = 'TODOS';
 let _pgSort   = { col: 'ID', dir: -1 };
+let _pmAlus   = [];
 let _ausFiltr    = '';   // filtro activo en ausencias(): '' | 'EN_CURSO' | 'PENDIENTES'
 let _ausTrab     = '';   // filtro de trabajador en ausencias()
 let _extraResMes = '';   // mes seleccionado en extraResumen()
@@ -5145,9 +5146,19 @@ function modalPago(p) {
   const modoInicial = LINEAS_EXT.includes(p.LINEA) ? 'externo' : 'alumno';
   const tipoExtInicial = LINEAS_EXT.includes(p.LINEA) ? p.LINEA : 'AMPA';
 
-  const opsAlu = DB.alumnos.filter(a => String(a.ACTIVO||'').toUpperCase().startsWith('S'))
-    .map(a => `<option value="${a.ID_ALUMNO}" ${String(p.ID_ALUMNO)===String(a.ID_ALUMNO)?'selected':''}>${esc(a.NOMBRE+' '+(a.APELLIDOS||''))}</option>`)
-    .join('');
+  _pmAlus = DB.alumnos
+    .filter(a => String(a.ACTIVO||'').toUpperCase().startsWith('S'))
+    .sort((a,b) => sinTildes((a.APELLIDOS||'').trim().toLowerCase() + ' ' + (a.NOMBRE||'').trim().toLowerCase())
+      .localeCompare(sinTildes((b.APELLIDOS||'').trim().toLowerCase() + ' ' + (b.NOMBRE||'').trim().toLowerCase()), 'es'));
+  const opsAlu = _pmAlus.map(a => {
+    const ape = (a.APELLIDOS||'').trim();
+    const nom = (a.NOMBRE||'').trim();
+    const cen = (a.CENTRO||'').trim();
+    const lbl = ape ? `${ape}, ${nom}${cen ? ' · '+cen : ''}` : nom;
+    const srch = esc(sinTildes((ape+' '+nom+' '+cen).toLowerCase()));
+    const sel = String(p.ID_ALUMNO)===String(a.ID_ALUMNO) ? 'selected' : '';
+    return `<option value="${a.ID_ALUMNO}" ${sel} data-search="${srch}">${esc(lbl)}</option>`;
+  }).join('');
 
   const insOps = p.ID_ALUMNO
     ? '<option value="">— Selecciona —</option>' + _opcionesInscPago(String(p.ID_ALUMNO), p.ID_INSCRIPCION||'', p.ID_INSCRIPCION||'')
@@ -5178,81 +5189,94 @@ function modalPago(p) {
     </div>
 
     <div class="form-grid" id="p-seccion-alumno" style="display:${modoInicial==='alumno'?'grid':'none'}">
-      <div class="field span2">
-        <label>Alumno <span class="req">*</span></label>
-        <select id="p-alu" onchange="actualizarInscPago()" ${!isNew?'disabled':''}>
-          <option value="">— Selecciona —</option>${opsAlu}
-        </select>
-      </div>
-      <div class="field span2">
-        <label>Inscripción / Concepto <span class="req">*</span></label>
-        <select id="p-insc" onchange="autorellenarPago(${!isNew})">
-          ${insOps}
-        </select>
-      </div>
-      <div class="field">
-        <label>Línea</label>
-        <input id="p-linea" readonly value="${esc(p.LINEA||'')}">
-      </div>
-      <div class="field">
-        <label>Servicio</label>
-        <input id="p-serv" readonly value="${esc(p.SERVICIO||'')}">
-      </div>
-      <div class="field">
-        <label>Mes (YYYY-MM)</label>
-        <input id="p-mes" value="${esc(p.MES||mesActual)}" placeholder="${mesActual}">
-      </div>
-      <div class="field">
-        <label>Importe base (€)</label>
-        <input id="p-fact" type="number" step="0.01" value="${esc(p.IMPORTE||'')}" oninput="calcNetoAlumno()">
-      </div>
-      <div class="field">
-        <label>Descuento (€)</label>
-        <input id="p-desc" type="number" step="0.01" min="0" value="${esc(p.DESC_EUR||'0')}" oninput="calcNetoAlumno()">
-      </div>
-      <div class="field">
-        <label>Total esperado (€)</label>
-        <input id="p-neto" type="number" step="0.01" readonly value="${esc(p.TOTAL_ESPERADO||p.IMPORTE||'')}" style="font-weight:700">
-      </div>
       ${isNew ? `
-      <div class="field span2" style="margin-top:2px;display:flex;gap:16px;flex-wrap:wrap">
-        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:400">
-          <input type="checkbox" id="p-segundo-toggle" onchange="toggleSegundoPago()">
-          Añadir segundo alumno (hermano/a)
-        </label>
-        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:400">
-          <input type="checkbox" id="p-pack-toggle" onchange="togglePackInsc()">
-          🔗 Añadir 2ª inscripción del mismo alumno (pack)
-        </label>
-      </div>
-      <div id="p-pack-wrap" class="span2" style="display:none;border-top:1px dashed var(--border2);padding-top:12px">
+      <div class="field span2">
+        <label>Buscar alumno / familia</label>
+        <input id="p-busq" placeholder="Nombre, apellidos, centro…" oninput="_pmFiltrar()" autocomplete="off">
+      </div>` : ''}
+
+      <!-- Bloque Alumno 1 -->
+      <div class="span2" style="border:1px solid var(--border2);border-radius:8px;padding:12px 14px;background:var(--bg2)">
         <div class="form-grid" style="padding:0">
           <div class="field span2">
-            <label>2ª Inscripción (pack)</label>
-            <select id="p-insc-pack" onchange="autorellenarPackInsc()">
-              <option value="">— Selecciona inscripción —</option>
+            <label>Alumno <span class="req">*</span></label>
+            <select id="p-alu" onchange="actualizarInscPago()" ${!isNew?'disabled':''}>
+              <option value="">— Selecciona —</option>${opsAlu}
             </select>
           </div>
-          <input type="hidden" id="p-linea-pack">
-          <input type="hidden" id="p-serv-pack">
+          <div class="field span2">
+            <label>Inscripción / Concepto <span class="req">*</span></label>
+            <select id="p-insc" onchange="autorellenarPago(${!isNew})">
+              ${insOps}
+            </select>
+          </div>
+          <div class="field">
+            <label>Línea</label>
+            <input id="p-linea" readonly value="${esc(p.LINEA||'')}">
+          </div>
+          <div class="field">
+            <label>Servicio</label>
+            <input id="p-serv" readonly value="${esc(p.SERVICIO||'')}">
+          </div>
           <div class="field">
             <label>Importe base (€)</label>
-            <input id="p-fact-pack" type="number" step="0.01" oninput="calcNetoPack()">
+            <input id="p-fact" type="number" step="0.01" value="${esc(p.IMPORTE||'')}" oninput="calcNetoAlumno()">
           </div>
           <div class="field">
             <label>Descuento (€)</label>
-            <input id="p-desc-pack" type="number" step="0.01" min="0" value="0" oninput="calcNetoPack()">
+            <input id="p-desc" type="number" step="0.01" min="0" value="${esc(p.DESC_EUR||'0')}" oninput="calcNetoAlumno()">
           </div>
           <div class="field span2">
-            <label>Total 2ª inscripción (€)</label>
-            <input id="p-neto-pack" type="number" step="0.01" readonly style="font-weight:700">
+            <label>Total alumno 1 (€)</label>
+            <input id="p-neto" type="number" step="0.01" readonly value="${esc(p.TOTAL_ESPERADO||p.IMPORTE||'')}" style="font-weight:700">
           </div>
+          ${isNew ? `
+          <div class="field span2" style="margin-top:2px">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:400;font-size:13px">
+              <input type="checkbox" id="p-pack-toggle" onchange="togglePackInsc()">
+              🔗 2ª inscripción del mismo alumno (pack)
+            </label>
+          </div>
+          <div id="p-pack-wrap" class="span2" style="display:none;border-top:1px dashed var(--border2);padding-top:12px;margin-top:4px">
+            <div class="form-grid" style="padding:0">
+              <div class="field span2">
+                <label>2ª Inscripción (pack)</label>
+                <select id="p-insc-pack" onchange="autorellenarPackInsc()">
+                  <option value="">— Selecciona inscripción —</option>
+                </select>
+              </div>
+              <input type="hidden" id="p-linea-pack">
+              <input type="hidden" id="p-serv-pack">
+              <div class="field">
+                <label>Importe base (€)</label>
+                <input id="p-fact-pack" type="number" step="0.01" oninput="calcNetoPack()">
+              </div>
+              <div class="field">
+                <label>Descuento (€)</label>
+                <input id="p-desc-pack" type="number" step="0.01" min="0" value="0" oninput="calcNetoPack()">
+              </div>
+              <div class="field span2">
+                <label>Total 2ª inscripción (€)</label>
+                <input id="p-neto-pack" type="number" step="0.01" readonly style="font-weight:700">
+              </div>
+            </div>
+          </div>` : ''}
         </div>
       </div>
-      <div id="p-segundo-wrap" class="span2" style="display:none;border-top:1px dashed var(--border2);padding-top:12px">
+
+      ${isNew ? `
+      <div class="field span2" style="margin-top:4px">
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:400;font-size:13px">
+          <input type="checkbox" id="p-segundo-toggle" onchange="toggleSegundoPago()">
+          Añadir segundo alumno (hermano/a)
+        </label>
+      </div>
+
+      <!-- Bloque Alumno 2 -->
+      <div id="p-segundo-wrap" class="span2" style="display:none;border:1px solid var(--border2);border-radius:8px;padding:12px 14px;background:var(--bg2)">
         <div class="form-grid" style="padding:0">
           <div class="field span2">
-            <label>2º Alumno</label>
+            <label>Alumno 2 (hermano/a)</label>
             <select id="p-alu2" onchange="actualizarInscPago2()">
               <option value="">— Selecciona —</option>${opsAlu}
             </select>
@@ -5263,8 +5287,8 @@ function modalPago(p) {
               <option value="">— Selecciona primero un alumno —</option>
             </select>
           </div>
-          <div class="field" style="display:none"><input id="p-linea2" readonly></div>
-          <div class="field" style="display:none"><input id="p-serv2" readonly></div>
+          <input type="hidden" id="p-linea2">
+          <input type="hidden" id="p-serv2">
           <div class="field">
             <label>Importe base (€)</label>
             <input id="p-fact2" type="number" step="0.01" oninput="calcNeto2()">
@@ -5274,11 +5298,46 @@ function modalPago(p) {
             <input id="p-desc2" type="number" step="0.01" min="0" value="0" oninput="calcNeto2()">
           </div>
           <div class="field span2">
-            <label>Total 2º alumno (€)</label>
+            <label>Total alumno 2 (€)</label>
             <input id="p-neto2" type="number" step="0.01" readonly style="font-weight:700">
+          </div>
+          <div class="field span2" style="margin-top:2px">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:400;font-size:13px">
+              <input type="checkbox" id="p-pack2-toggle" onchange="togglePackInsc2()">
+              🔗 2ª inscripción del alumno 2 (pack)
+            </label>
+          </div>
+          <div id="p-pack2-wrap" class="span2" style="display:none;border-top:1px dashed var(--border2);padding-top:12px;margin-top:4px">
+            <div class="form-grid" style="padding:0">
+              <div class="field span2">
+                <label>2ª Inscripción alumno 2 (pack)</label>
+                <select id="p-insc-pack2" onchange="autorellenarPackInsc2()">
+                  <option value="">— Selecciona inscripción —</option>
+                </select>
+              </div>
+              <input type="hidden" id="p-linea-pack2">
+              <input type="hidden" id="p-serv-pack2">
+              <div class="field">
+                <label>Importe base (€)</label>
+                <input id="p-fact-pack2" type="number" step="0.01" oninput="calcNetoPack2()">
+              </div>
+              <div class="field">
+                <label>Descuento (€)</label>
+                <input id="p-desc-pack2" type="number" step="0.01" min="0" value="0" oninput="calcNetoPack2()">
+              </div>
+              <div class="field span2">
+                <label>Total 2ª inscripción alumno 2 (€)</label>
+                <input id="p-neto-pack2" type="number" step="0.01" readonly style="font-weight:700">
+              </div>
+            </div>
           </div>
         </div>
       </div>` : ''}
+
+      <div class="field">
+        <label>Mes (YYYY-MM)</label>
+        <input id="p-mes" value="${esc(p.MES||mesActual)}" placeholder="${mesActual}">
+      </div>
     </div>
 
     <div class="form-grid" id="p-seccion-externo" style="display:${modoInicial==='externo'?'grid':'none'}">
@@ -5466,14 +5525,43 @@ function actualizarInscPago2() {
 }
 
 function autorellenarPago2() {
-  const inscId = document.getElementById('p-insc2')?.value;
-  if (!inscId || inscId === 'CUOTA_SOCIO') return;
-  const insc = DB.inscripciones.find(i => String(i.ID_INSCRIPCION||i.ID||'') === inscId);
-  if (!insc) return;
-  const act  = DB.actividades.find(a => String(a.ID||'') === String(insc.ID_ACTIVIDAD||''));
-  const lin  = document.getElementById('p-linea2'); if (lin) lin.value = act?.LINEA||insc.LINEA||'';
-  const srv  = document.getElementById('p-serv2');  if (srv) srv.value = act?.NOMBRE||'';
-  const fct  = document.getElementById('p-fact2');  if (fct) { fct.value = insc.IMPORTE||''; calcNeto2(); }
+  const sel = document.getElementById('p-insc2');
+  if (!sel || !sel.value) return;
+  const o = sel.options[sel.selectedIndex];
+  const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+  set('p-linea2', o.dataset.linea    || '');
+  set('p-serv2',  o.dataset.servicio || '');
+  set('p-fact2',  o.dataset.importe  || '');
+  set('p-desc2',  o.dataset.desc     || '0');
+  calcNeto2();
+  // Auto-detect pack virtual para alu2
+  const aluId   = document.getElementById('p-alu2')?.value || '';
+  const insc1Id = sel.value;
+  const insc1   = DB.inscripciones.find(i => String(i.ID_INSCRIPCION||i.ID||'') === insc1Id);
+  const act1    = insc1 && DB.actividades.find(a => String(a.ID) === String(insc1?.ID_ACTIVIDAD||''));
+  const esRec1  = act1 && /recogida/i.test(sinTildes(act1.NOMBRE||''));
+  if (esRec1 && aluId) {
+    const otraRec = DB.inscripciones.find(i => {
+      if (String(i.ID_ALUMNO) !== String(aluId)) return false;
+      if (String(i.ESTADO||'').toUpperCase() !== 'ACTIVA') return false;
+      if (String(i.ID_INSCRIPCION||i.ID||'') === insc1Id) return false;
+      const a = DB.actividades.find(a2 => String(a2.ID) === String(i.ID_ACTIVIDAD));
+      return a && /recogida/i.test(sinTildes(a.NOMBRE||''));
+    });
+    const pt = document.getElementById('p-pack2-toggle');
+    const pw = document.getElementById('p-pack2-wrap');
+    if (otraRec && pt && pw) {
+      pt.checked = true; pw.style.display = '';
+      const packSel = document.getElementById('p-insc-pack2');
+      if (packSel) {
+        packSel.innerHTML = '<option value="">— Selecciona —</option>' + _opcionesInscPago(aluId, '', '', insc1Id);
+        packSel.value = String(otraRec.ID_INSCRIPCION||otraRec.ID||'');
+        autorellenarPackInsc2();
+      }
+    } else if (!otraRec && pt) {
+      pt.checked = false; if (pw) pw.style.display = 'none';
+    }
+  }
 }
 
 function calcNeto2() {
@@ -5515,6 +5603,61 @@ function calcNetoPack() {
   const desc = parseFloat(document.getElementById('p-desc-pack')?.value||0)||0;
   const el   = document.getElementById('p-neto-pack');
   if (el) el.value = Math.max(0, parseFloat((imp - desc).toFixed(2))).toFixed(2);
+}
+
+function togglePackInsc2() {
+  const show = document.getElementById('p-pack2-toggle')?.checked;
+  const wrap = document.getElementById('p-pack2-wrap');
+  if (!wrap) return;
+  wrap.style.display = show ? '' : 'none';
+  if (show) {
+    const aluId = document.getElementById('p-alu2')?.value || '';
+    const insc2 = document.getElementById('p-insc2')?.value || '';
+    const sel   = document.getElementById('p-insc-pack2');
+    if (sel && aluId) {
+      sel.innerHTML = '<option value="">— Selecciona —</option>' + _opcionesInscPago(aluId, '', '', insc2);
+    }
+  }
+}
+
+function autorellenarPackInsc2() {
+  const sel = document.getElementById('p-insc-pack2');
+  if (!sel || !sel.value) return;
+  const o = sel.options[sel.selectedIndex];
+  const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+  set('p-linea-pack2', o.dataset.linea    || '');
+  set('p-serv-pack2',  o.dataset.servicio || '');
+  set('p-fact-pack2',  o.dataset.importe  || '');
+  set('p-desc-pack2',  o.dataset.desc     || '0');
+  set('p-neto-pack2',  o.dataset.neto     || '');
+}
+
+function calcNetoPack2() {
+  const imp  = parseFloat(document.getElementById('p-fact-pack2')?.value||0)||0;
+  const desc = parseFloat(document.getElementById('p-desc-pack2')?.value||0)||0;
+  const el   = document.getElementById('p-neto-pack2');
+  if (el) el.value = Math.max(0, parseFloat((imp - desc).toFixed(2))).toFixed(2);
+}
+
+function _pmFiltrar() {
+  const q = sinTildes((document.getElementById('p-busq')?.value || '').toLowerCase().trim());
+  ['p-alu','p-alu2'].forEach(selId => {
+    const sel = document.getElementById(selId);
+    if (!sel) return;
+    const cur = sel.value;
+    sel.innerHTML = '<option value="">— Selecciona —</option>' +
+      _pmAlus
+        .filter(a => !q || sinTildes((String(a.APELLIDOS||'')+' '+String(a.NOMBRE||'')+' '+String(a.CENTRO||'')).toLowerCase()).includes(q))
+        .map(a => {
+          const ape = (a.APELLIDOS||'').trim();
+          const nom = (a.NOMBRE||'').trim();
+          const cen = (a.CENTRO||'').trim();
+          const lbl = ape ? `${ape}, ${nom}${cen ? ' · '+cen : ''}` : nom;
+          const srch = esc(sinTildes((ape+' '+nom+' '+cen).toLowerCase()));
+          const isSel = String(a.ID_ALUMNO) === String(cur) ? 'selected' : '';
+          return `<option value="${a.ID_ALUMNO}" ${isSel} data-search="${srch}">${esc(lbl)}</option>`;
+        }).join('');
+  });
 }
 
 async function anularPago(pagoId) {
@@ -5639,6 +5782,32 @@ async function guardarPago(id) {
 
   if (!id) row.FECHA_REGISTRO = new Date().toISOString().slice(0,10);
 
+  // Pack alu1: 2ª inscripción del mismo alumno 1 (solo en pagos nuevos)
+  let rowPack = null;
+  if (!id) {
+    const packActivo  = document.getElementById('p-pack-toggle')?.checked;
+    const packInscSel = packActivo ? (document.getElementById('p-insc-pack')?.value || '') : '';
+    if (packActivo && packInscSel) {
+      rowPack = {
+        ID_ALUMNO:      row.ID_ALUMNO,
+        ID_CLIENTE:     row.ID_CLIENTE || '',
+        ID_INSCRIPCION: packInscSel !== 'CUOTA_SOCIO' ? packInscSel : '',
+        LINEA:          document.getElementById('p-linea-pack')?.value || '',
+        SERVICIO:       document.getElementById('p-serv-pack')?.value || '',
+        MES:            document.getElementById('p-mes')?.value.trim() || '',
+        IMPORTE:        document.getElementById('p-fact-pack')?.value || '',
+        DESC_EUR:       document.getElementById('p-desc-pack')?.value || '0',
+        TOTAL_ESPERADO: document.getElementById('p-neto-pack')?.value || '',
+        TOTAL_RECIBIDO: '',
+        MÉTODO:         document.getElementById('p-metodo')?.value || '',
+        ESTADO:         document.getElementById('p-estado')?.value || 'PENDIENTE',
+        FECHA:          document.getElementById('p-fecha')?.value || '',
+        NOTAS:          document.getElementById('p-notas')?.value.trim() || '',
+        FECHA_REGISTRO: row.FECHA_REGISTRO,
+      };
+    }
+  }
+
   // Segundo alumno (solo en pagos nuevos)
   const alu2Id = !id ? (document.getElementById('p-alu2')?.value || '') : '';
   const insc2Sel = alu2Id ? (document.getElementById('p-insc2')?.value || '') : '';
@@ -5663,21 +5832,24 @@ async function guardarPago(id) {
       FECHA_REGISTRO: row.FECHA_REGISTRO,
     };
   }
-  // Pack: 2ª inscripción del mismo alumno (excluyente con 2º alumno)
-  if (!row2 && !id) {
-    const packActivo  = document.getElementById('p-pack-toggle')?.checked;
-    const packInscSel = packActivo ? (document.getElementById('p-insc-pack')?.value || '') : '';
-    if (packActivo && packInscSel) {
-      row2 = {
-        ID_ALUMNO:      row.ID_ALUMNO,
-        ID_CLIENTE:     row.ID_CLIENTE || '',
-        ID_INSCRIPCION: packInscSel !== 'CUOTA_SOCIO' ? packInscSel : '',
-        LINEA:          document.getElementById('p-linea-pack')?.value || '',
-        SERVICIO:       document.getElementById('p-serv-pack')?.value || '',
+
+  // Pack alu2: 2ª inscripción del alumno 2 (solo en pagos nuevos)
+  let row2Pack = null;
+  if (!id && alu2Id) {
+    const pack2Activo  = document.getElementById('p-pack2-toggle')?.checked;
+    const pack2InscSel = pack2Activo ? (document.getElementById('p-insc-pack2')?.value || '') : '';
+    if (pack2Activo && pack2InscSel) {
+      const alu2 = DB.alumnos.find(a => String(a.ID_ALUMNO||'') === alu2Id);
+      row2Pack = {
+        ID_ALUMNO:      alu2Id,
+        ID_CLIENTE:     alu2 ? String(alu2.ID_CLIENTE||'') : '',
+        ID_INSCRIPCION: pack2InscSel !== 'CUOTA_SOCIO' ? pack2InscSel : '',
+        LINEA:          document.getElementById('p-linea-pack2')?.value || '',
+        SERVICIO:       document.getElementById('p-serv-pack2')?.value || '',
         MES:            document.getElementById('p-mes')?.value.trim() || '',
-        IMPORTE:        document.getElementById('p-fact-pack')?.value || '',
-        DESC_EUR:       document.getElementById('p-desc-pack')?.value || '0',
-        TOTAL_ESPERADO: document.getElementById('p-neto-pack')?.value || '',
+        IMPORTE:        document.getElementById('p-fact-pack2')?.value || '',
+        DESC_EUR:       document.getElementById('p-desc-pack2')?.value || '0',
+        TOTAL_ESPERADO: document.getElementById('p-neto-pack2')?.value || '',
         TOTAL_RECIBIDO: '',
         MÉTODO:         document.getElementById('p-metodo')?.value || '',
         ESTADO:         document.getElementById('p-estado')?.value || 'PENDIENTE',
@@ -5695,11 +5867,14 @@ async function guardarPago(id) {
   const debeAutoFac   = String(row.ESTADO||'').toUpperCase() === 'PAGADO' && !yaFacturado;
 
   const saves = [writeToSheet('PAGOS', row, id)];
-  if (row2) saves.push(writeToSheet('PAGOS', row2, null));
+  if (rowPack)  saves.push(writeToSheet('PAGOS', rowPack, null));
+  if (row2)     saves.push(writeToSheet('PAGOS', row2, null));
+  if (row2Pack) saves.push(writeToSheet('PAGOS', row2Pack, null));
+  const _nSaves = saves.length;
   Promise.all(saves)
     .then(async (results) => {
       const savedPagoId = id || (results[0]?.id || '');
-      showToast(id ? 'Pago actualizado' : (row2 ? 'Pagos registrados (2 alumnos)' : 'Pago registrado'));
+      showToast(id ? 'Pago actualizado' : (_nSaves > 1 ? `${_nSaves} pagos registrados` : 'Pago registrado'));
       closeModal();
       if (debeAutoFac && savedPagoId) {
         try {
