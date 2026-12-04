@@ -3332,7 +3332,7 @@ async function guardarRegistroCompleto() {
       if (DB.clientes.find(c => (c.EMAIL||'').toLowerCase() === cliEmail))
         throw new Error('Ya existe un cliente con ese email (' + cliEmail + ')');
       setMsg('Creando cliente…');
-      await writeToSheet('CLIENTES', {
+      const cliRes = await writeToSheet('CLIENTES', {
         NOMBRE:     cliNombre,
         APELLIDOS:  document.getElementById('rc-cn-apellidos')?.value.trim() || '',
         EMAIL:      cliEmail,
@@ -3340,11 +3340,8 @@ async function guardarRegistroCompleto() {
         ACTIVO:     'SÍ',
         FECHA_ALTA: new Date().toISOString().slice(0,10),
       }, null);
-      setMsg('Cargando datos…');
-      await loadAllData();
-      const newCli = DB.clientes.find(c => (c.EMAIL||'').toLowerCase() === cliEmail);
-      if (!newCli) throw new Error('No se pudo recuperar el cliente creado');
-      cliId = newCli.ID_CLIENTE;
+      cliId = cliRes.id;
+      if (!cliId) throw new Error('No se pudo obtener el ID del cliente creado');
     } else {
       cliId = document.getElementById('rc-cli-sel')?.value;
       if (!cliId) throw new Error('Selecciona un cliente');
@@ -3359,6 +3356,7 @@ async function guardarRegistroCompleto() {
     const falta  = document.getElementById('rc-falta').value;
     let totalIns = 0;
     let aluIdx   = 0;
+    const allInsRows = [];
 
     for (const card of aluCards) {
       aluIdx++;
@@ -3375,7 +3373,7 @@ async function guardarRegistroCompleto() {
         if (!linea)  throw new Error('Selecciona la línea para el alumno ' + nombre);
 
         setMsg('Creando alumno ' + aluIdx + '/' + aluCards.length + '…');
-        await writeToSheet('ALUMNOS', {
+        const aluRes = await writeToSheet('ALUMNOS', {
           NOMBRE:          nombre,
           APELLIDOS:       apellidos,
           LINEA:           linea,
@@ -3386,16 +3384,8 @@ async function guardarRegistroCompleto() {
           'CESIÓN_IMAGEN': card.querySelector('.alu-img')?.value || 'SÍ',
           ACTIVO:          'SÍ',
         }, null);
-        setMsg('Cargando datos…');
-        await loadAllData();
-
-        const fullName = (nombre + ' ' + apellidos).trim().toUpperCase();
-        const newAlu   = DB.alumnos.find(a =>
-          String(a.ID_CLIENTE) === String(cliId) &&
-          (a.NOMBRE + ' ' + (a.APELLIDOS||'')).trim().toUpperCase() === fullName
-        );
-        if (!newAlu) throw new Error('No se pudo recuperar el alumno creado: ' + nombre);
-        aluId = newAlu.ID_ALUMNO;
+        aluId = aluRes.id;
+        if (!aluId) throw new Error('No se pudo obtener el ID del alumno creado: ' + nombre);
       }
 
       const aluLinea = existingAluId
@@ -3426,13 +3416,12 @@ async function guardarRegistroCompleto() {
       }).filter(Boolean);
 
       if (!insRows.length) throw new Error('Añade al menos una actividad para el alumno seleccionado');
-      let insIdx = 0;
-      for (const row of insRows) {
-        insIdx++; totalIns++;
-        setMsg('Guardando inscripción ' + insIdx + '/' + insRows.length + '…');
-        await writeToSheet('INSCRIPCIONES', row, null);
-      }
+      allInsRows.push(...insRows);
+      totalIns += insRows.length;
     }
+
+    setMsg('Guardando ' + totalIns + ' inscripción(es)…');
+    await writeBatchToSheet('INSCRIPCIONES', allInsRows);
 
     setMsg('Actualizando datos…');
     await loadAllData();
