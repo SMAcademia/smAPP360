@@ -5710,23 +5710,20 @@ async function guardarPago(id) {
     const selVal = document.getElementById('p-pagext-sel')?.value || '';
 
     if (selVal === '__nuevo__' || !pagExtId) {
-      // Crear nuevo pagador
+      // Crear nuevo pagador con ID formato PE-NNN
       const razonSocial = document.getElementById('p-pext-nombre')?.value.trim() || '';
       const cif         = document.getElementById('p-pext-cif')?.value.trim() || '';
       if (!razonSocial) { showToast('Introduce la razón social del pagador', 'error'); if (btn) { btn.disabled=false; btn.textContent='Guardar'; } return; }
       if (!cif)         { showToast('Introduce el CIF/NIF del pagador', 'error'); if (btn) { btn.disabled=false; btn.textContent='Guardar'; } return; }
       try {
-        const res = await writeToSheet('PAGADORES_EXTERNOS', {
-          RAZON_SOCIAL: razonSocial,
-          CIF:          cif,
-          EMAIL:        document.getElementById('p-pext-email')?.value.trim() || '',
-          TELEFONO:     document.getElementById('p-pext-tel')?.value.trim() || '',
-        });
-        pagExtId = res?.id || '';
-        // Añadir a memoria
-        DB.pagadoresExternos.push({ ID: pagExtId, RAZON_SOCIAL: razonSocial, CIF: cif,
-          EMAIL: document.getElementById('p-pext-email')?.value.trim()||'',
-          TELEFONO: document.getElementById('p-pext-tel')?.value.trim()||'' });
+        const usedNums = (DB.pagadoresExternos||[]).map(x => parseInt((x.ID||'').replace('PE-',''))||0);
+        const nextNum  = Math.max(0, ...usedNums) + 1;
+        const newPeId  = 'PE-' + String(nextNum).padStart(3, '0');
+        const email    = document.getElementById('p-pext-email')?.value.trim() || '';
+        const tel      = document.getElementById('p-pext-tel')?.value.trim() || '';
+        await writeToSheet('PAGADORES_EXTERNOS', { ID: newPeId, RAZON_SOCIAL: razonSocial, CIF: cif, EMAIL: email, TELEFONO: tel });
+        pagExtId = newPeId;
+        DB.pagadoresExternos.push({ ID: newPeId, RAZON_SOCIAL: razonSocial, CIF: cif, EMAIL: email, TELEFONO: tel });
       } catch(e) {
         showToast('Error al crear pagador: '+(e.message||e), 'error');
         if (btn) { btn.disabled=false; btn.textContent='Guardar'; } return;
@@ -9452,14 +9449,18 @@ async function guardarPagadorExterno(id) {
   };
 
   try {
-    const res = await writeToSheet('PAGADORES_EXTERNOS', row, id || null);
+    if (!id) {
+      const usedNums = (DB.pagadoresExternos||[]).map(x => parseInt((x.ID||'').replace('PE-',''))||0);
+      const nextNum  = Math.max(0, ...usedNums) + 1;
+      row.ID = 'PE-' + String(nextNum).padStart(3, '0');
+    }
+    await writeToSheet('PAGADORES_EXTERNOS', row, id || null);
     if (id) {
       const idx = (DB.pagadoresExternos||[]).findIndex(x => String(x.ID) === String(id));
       if (idx >= 0) DB.pagadoresExternos[idx] = { ...DB.pagadoresExternos[idx], ...row, ID: id };
     } else {
-      const newId = res?.id || ('PE-' + Date.now());
       DB.pagadoresExternos = DB.pagadoresExternos || [];
-      DB.pagadoresExternos.push({ ID: newId, ...row });
+      DB.pagadoresExternos.push({ ID: row.ID, ...row });
     }
     closeModal();
     showToast(id ? 'Pagador actualizado' : 'Pagador registrado', 'success');
