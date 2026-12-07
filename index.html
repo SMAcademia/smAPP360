@@ -7214,7 +7214,7 @@ function analisisIngresos() {
   // Proyección recurrente: sum de inscripciones ACTIVAS con MENSUALIDAD
   const proyeccion = DB.inscripciones
     .filter(i => String(i.ESTADO||'').toUpperCase() === 'ACTIVA' &&
-                 String(i.TIPO_PAGO||i.FORMA_PAGO||'').toUpperCase().includes('MENSUAL'))
+                 String(i.TIPO_PRECIO||i.TIPO_PAGO||'MENSUALIDAD').toUpperCase().includes('MENSUAL'))
     .reduce((s,i) => {
       const precio = parseFloat(i.PRECIO_ACORDADO||0) || 0;
       const dto    = parseFloat(i.DESCUENTO||0) || 0;
@@ -7348,7 +7348,7 @@ function analisisIngresos() {
         <div style="font-size:13px;font-weight:700;margin-bottom:14px">Proyección recurrente mensual</div>
         <p style="font-size:12px;color:var(--text2);margin-bottom:14px">Basada en inscripciones activas con pago mensual.</p>
         <div style="font-size:28px;font-weight:800;color:var(--accent);margin-bottom:6px">${fmtEur(Math.round(proyeccion))}</div>
-        <div style="font-size:12px;color:var(--text2)">${DB.inscripciones.filter(i=>String(i.ESTADO||'').toUpperCase()==='ACTIVA'&&String(i.TIPO_PAGO||i.FORMA_PAGO||'').toUpperCase().includes('MENSUAL')).length} inscripciones activas de tipo mensual</div>
+        <div style="font-size:12px;color:var(--text2)">${DB.inscripciones.filter(i=>String(i.ESTADO||'').toUpperCase()==='ACTIVA'&&String(i.TIPO_PRECIO||i.TIPO_PAGO||'MENSUALIDAD').toUpperCase().includes('MENSUAL')).length} inscripciones activas de tipo mensual</div>
         ${mediaUlt6 > 0 ? `<div style="margin-top:12px;padding:10px;background:var(--bg2);border-radius:6px;font-size:12px">
           <div style="color:var(--text2);margin-bottom:3px">Diferencia proyección vs. media real</div>
           <div style="font-weight:700;color:${proyeccion>=mediaUlt6?'var(--green)':'var(--red)'}">
