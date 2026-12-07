@@ -1807,7 +1807,7 @@ function crearReservaPublica_(data) {
           '</div></div>',
         name: 'SM Academia', replyTo: EMAIL_EMPRESA.director
       });
-    } catch(e) { /* email fallido, reserva igualmente creada */ }
+    } catch(e) { Logger.log('ERROR email reserva ' + idReserva + ' → ' + emailDest + ': ' + e); /* reserva igualmente creada */ }
   }
 
   return { ok: true, idReserva: idReserva, fecha: fecha, fechaFmt: fechaFmt,
@@ -2117,7 +2117,7 @@ function confirmarPagoReserva_(data) {
           '</div></div>',
         name: 'SM Academia', replyTo: EMAIL_EMPRESA.director
       });
-    } catch(e) {}
+    } catch(e) { Logger.log('ERROR email pago reserva ' + idReserva + ' → ' + email + ': ' + e); }
   }
 
   return { ok: true, idReserva: idReserva, fecha: fecha, fechaFmt: fechaFmt,
