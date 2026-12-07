@@ -4810,6 +4810,7 @@ function actualizarInscPago() {
   document.getElementById('p-desc')   && (document.getElementById('p-desc').value   = '');
   document.getElementById('p-neto')   && (document.getElementById('p-neto').value   = '');
   document.getElementById('p-cli')    && (document.getElementById('p-cli').value    = '');
+  _pmSesTotal();
   // Resetear pack al cambiar alumno
   const packSel = document.getElementById('p-insc-pack');
   if (packSel) packSel.innerHTML = '<option value="">— Selecciona inscripción —</option>';
@@ -4831,6 +4832,7 @@ function autorellenarPago(mantenerImportes) {
     set('p-desc', o.dataset.desc    || '');
     set('p-neto', o.dataset.neto    || '');
   }
+  _pmSesTotal();
 
   // Auto-detectar pack virtual: si esta inscripción es una recogida y el alumno tiene la otra → activar pack
   if (!mantenerImportes) {
@@ -5248,6 +5250,32 @@ function modalPago(p) {
           ${isNew ? `
           <div class="field span2" style="margin-top:2px">
             <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:400;font-size:13px">
+              <input type="checkbox" id="p-ses-toggle" onchange="toggleSesionesAdelantadas()">
+              📅 Pagar varias sesiones sueltas por adelantado
+            </label>
+          </div>
+          <div id="p-ses-wrap" class="span2" style="display:none;border-top:1px dashed var(--border2);padding-top:12px;margin-top:4px">
+            <div class="form-grid" style="padding:0">
+              <div class="field">
+                <label>Nº de sesiones (2-12)</label>
+                <input id="p-ses-n" type="number" min="2" max="12" step="1" value="2" oninput="renderSesionesFechas()">
+              </div>
+              <div class="field">
+                <label>Total a cobrar (€)</label>
+                <input id="p-ses-total" readonly style="font-weight:700">
+              </div>
+              <div class="field span2">
+                <label>Fecha de cada sesión (opcional)</label>
+                <div id="p-ses-fechas" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px"></div>
+                <div style="font-size:11px;color:var(--text3);margin-top:6px;line-height:1.5">
+                  Se registra un pago por sesión con el total de arriba (importe − descuento). Si una fecha queda vacía se usa el mes indicado abajo.
+                  El estado (Pendiente/Pagado) se aplica a todas; el “Total recibido” se ignora.
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="field span2" style="margin-top:2px">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:400;font-size:13px">
               <input type="checkbox" id="p-pack-toggle" onchange="togglePackInsc()">
               🔗 2ª inscripción del mismo alumno (pack)
             </label>
@@ -5511,6 +5539,37 @@ function calcNetoAlumno() {
   const neto = Math.max(0, parseFloat((imp - desc).toFixed(2)));
   const el   = document.getElementById('p-neto');
   if (el) el.value = neto.toFixed(2);
+  _pmSesTotal();
+}
+
+function _pmSesN() {
+  return Math.min(12, Math.max(0, parseInt(document.getElementById('p-ses-n')?.value, 10) || 0));
+}
+
+function _pmSesTotal() {
+  const el = document.getElementById('p-ses-total');
+  if (!el) return;
+  const on   = document.getElementById('p-ses-toggle')?.checked;
+  const neto = parseFloat(document.getElementById('p-neto')?.value || 0) || 0;
+  el.value = on ? (Math.round(neto * _pmSesN() * 100) / 100).toFixed(2) : '';
+}
+
+function toggleSesionesAdelantadas() {
+  const on   = document.getElementById('p-ses-toggle')?.checked;
+  const wrap = document.getElementById('p-ses-wrap');
+  if (wrap) wrap.style.display = on ? '' : 'none';
+  if (on) renderSesionesFechas(); else _pmSesTotal();
+}
+
+function renderSesionesFechas() {
+  const box = document.getElementById('p-ses-fechas');
+  if (!box) return;
+  const prev = [...box.querySelectorAll('input')].map(i => i.value);
+  const n = _pmSesN();
+  box.innerHTML = Array.from({ length: n }, (_, k) =>
+    `<input type="date" class="p-ses-fecha" value="${esc(prev[k] || '')}" title="Sesión ${k+1}" aria-label="Fecha sesión ${k+1}">`
+  ).join('');
+  _pmSesTotal();
 }
 
 function calcNetoExterno() {
@@ -5880,7 +5939,36 @@ async function guardarPago(id) {
   const yaFacturado   = !!(pagoExistente?.ID_FACTURA);
   const debeAutoFac   = String(row.ESTADO||'').toUpperCase() === 'PAGADO' && !yaFacturado;
 
-  const allRowsToSave = [row, rowPack, row2, row2Pack].filter(Boolean);
+  // Sesiones sueltas por adelantado: un pago por sesión (solo pago nuevo de alumno)
+  let rowsSesiones = null;
+  let rowWA = row;
+  if (!id && modo === 'alumno' && document.getElementById('p-ses-toggle')?.checked) {
+    const _resetBtn = () => { if (btn) { btn.disabled = false; btn.textContent = 'Guardar'; } };
+    const nSes   = parseInt(document.getElementById('p-ses-n')?.value, 10) || 0;
+    const estado = String(row.ESTADO || '').toUpperCase();
+    if (nSes < 2 || nSes > 12) { showToast('El nº de sesiones debe estar entre 2 y 12', 'error'); _resetBtn(); return; }
+    if (rowPack || row2 || row2Pack) { showToast('No combines sesiones por adelantado con pack o segundo alumno', 'error'); _resetBtn(); return; }
+    if (estado !== 'PENDIENTE' && estado !== 'PAGADO') { showToast('Con varias sesiones el estado debe ser Pendiente o Pagado', 'error'); _resetBtn(); return; }
+    const fechas = [...document.querySelectorAll('.p-ses-fecha')].map(i => i.value);
+    const fechasOk = fechas.filter(Boolean);
+    if (new Set(fechasOk).size !== fechasOk.length) { showToast('Hay fechas de sesión repetidas', 'error'); _resetBtn(); return; }
+    rowsSesiones = Array.from({ length: nSes }, (_, k) => {
+      const f = fechas[k] || '';
+      return {
+        ...row,
+        SERVICIO:       row.SERVICIO + (f ? ' · ' + fmtFecha(f) : ` · sesión ${k+1}/${nSes}`),
+        MES:            f ? f.slice(0, 7) : row.MES,
+        TOTAL_RECIBIDO: estado === 'PAGADO' ? row.TOTAL_ESPERADO : '',
+      };
+    });
+    rowWA = {
+      ...row,
+      SERVICIO:       `${row.SERVICIO} (${nSes} sesiones)`,
+      TOTAL_RECIBIDO: estado === 'PAGADO' ? (Math.round(_netoVal * nSes * 100) / 100).toFixed(2) : '',
+    };
+  }
+
+  const allRowsToSave = rowsSesiones || [row, rowPack, row2, row2Pack].filter(Boolean);
   const _nSaves = allRowsToSave.length;
   const saves = allRowsToSave.map((r, i) => writeToSheet('PAGOS', r, i === 0 ? id : null));
   Promise.all(saves)
@@ -5898,7 +5986,7 @@ async function guardarPago(id) {
           showToast('Pago guardado · Error al crear factura automática: ' + (e.message||e), 'error');
         }
       }
-      loadAllData().then(() => { pagos(); if (esConfirmado) _ofrecerWAConfirmPago(row); });
+      loadAllData().then(() => { pagos(); if (esConfirmado) _ofrecerWAConfirmPago(rowWA); });
     })
     .catch(err => { showToast('Error: '+err.message, 'error'); if (btn) { btn.disabled=false; btn.textContent='Guardar'; } });
 }
