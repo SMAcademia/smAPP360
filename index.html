@@ -321,6 +321,13 @@ tr:hover td{background:#f8f8f8}
         </div>
       </div>
 
+      <div class="nav-section" id="nav-reservas">
+        <div class="nav-section-label">Entrenamiento</div>
+        <div class="nav-item" onclick="navigate('reservas')" data-page="reservas">
+          <span class="nav-icon">🗓️</span><span>Reservas</span><span id="badge-reservas" style="display:none;margin-left:auto;background:var(--red);color:#fff;border-radius:10px;font-size:10px;font-weight:700;padding:1px 6px;min-width:16px;text-align:center"></span>
+        </div>
+      </div>
+
       <div class="nav-section" id="nav-futbol">
         <div class="nav-section-label">SM Fútbol</div>
         <div class="nav-item" onclick="navigate('sesiones')" data-page="sesiones">
@@ -600,6 +607,20 @@ async function writeToSheet(sheetName, rowObj, id) {
   throw lastErr;
 }
 
+async function gasPost(action, body) {
+  const payload = JSON.stringify(Object.assign({ action }, body));
+  const ctrl    = new AbortController();
+  const timer   = setTimeout(() => ctrl.abort(), 32000);
+  try {
+    const res  = await fetch(GAS_URL, { method: 'POST', body: payload, signal: ctrl.signal });
+    clearTimeout(timer);
+    return await res.json();
+  } catch(e) {
+    clearTimeout(timer);
+    return { ok: false, error: e.message || 'Error de conexión' };
+  }
+}
+
 async function writeBatchToSheet(sheetName, rows) {
   if (!rows.length) return { ok: true, count: 0 };
   const payload = JSON.stringify({ action: 'APPEND_BATCH', sheet: sheetName, rows });
@@ -758,6 +779,8 @@ function normalizarDB(raw) {
     CATEGORIA: r['CATEGORÍA'] || r.CATEGORIA || '',
   }));
   DB.pagadoresExternos       = raw.pagadoresExternos || [];
+  DB.serviciosReservas       = raw.serviciosReservas || [];
+  DB.reservas                = raw.reservas          || [];
   DB.firmasProtocolo         = raw.firmasProtocolo   || [];
 
   // Cachear PERSONAL para login inmediato sin esperar a GAS en próximas cargas
@@ -918,6 +941,14 @@ function isEntrenador()   { return currentUser?.rol === 'ENTRENADOR'; }
 function isFamilia()      { return currentUser?.rol === 'FAMILIA'; }
 function isAmpa()         { return currentUser?.rol === 'AMPA' || currentUser?.rol?.startsWith('AMPA_'); }
 
+function _refreshBadgeReservas() {
+  const el = document.getElementById('badge-reservas');
+  if (!el) return;
+  const n = (DB.reservas||[]).filter(r => ['PENDIENTE','PENDIENTE_PAGO'].includes(String(r.ESTADO||'PENDIENTE').toUpperCase())).length;
+  el.textContent = n;
+  el.style.display = n > 0 ? '' : 'none';
+}
+
 function _refreshBadgeSolicitudes() {
   const el = document.getElementById('badge-solicitudes');
   if (!el) return;
@@ -992,6 +1023,7 @@ function applyRoleVisibility() {
   const navSol = document.querySelector('[data-page="solicitudes"]');
   if (navSol) navSol.style.display = adminLike ? '' : 'none';
   _refreshBadgeSolicitudes();
+  _refreshBadgeReservas();
 
   // Para AMPA: ocultar toda la gestión de nav-general y el pase de lista
   if (ampaRole) {
@@ -1048,6 +1080,7 @@ const PAGE_META = {
   'ampa-socios':        { title: 'Socios AMPA',          sub: 'Gestión del padrón de socios' },
   'portal-familia':     { title: 'Portal Familia',       sub: 'Inscripciones, pagos y asistencias' },
   'solicitudes':        { title: 'Solicitudes de cambio', sub: 'Cambios de datos solicitados por familias' },
+  'reservas':           { title: 'Reservas',              sub: 'Gestión de citas y entrenamientos personales' },
   'comunicacion':       { title: 'Comunicación',          sub: 'Mensajes y avisos a familias' },
   'configuracion':      { title: 'Configuración',        sub: 'Ajustes del sistema' },
   'presupuesto':        { title: 'Presupuestos',          sub: 'Calculadora de costes, margen e impuestos' },
@@ -1083,6 +1116,7 @@ const MODULES = {
   'ampa-socios':        ampaSocios,
   'portal-familia':     portalFamilia,
   'solicitudes':        solicitudesCambio,
+  'reservas':           reservas,
   'comunicacion':       comunicacion,
   'configuracion':      configuracion,
   'presupuesto':        presupuesto,
@@ -1090,7 +1124,7 @@ const MODULES = {
 
 function navigate(page) {
   // AMPA no tiene acceso a contabilidad
-  if (isAmpa() && ['banco','gastos','fiscal','presupuesto','pagadores-externos','documentacion'].includes(page)) {
+  if (isAmpa() && ['banco','gastos','fiscal','presupuesto','pagadores-externos','documentacion','reservas'].includes(page)) {
     navigate('extra-resumen');
     return;
   }
@@ -12322,6 +12356,686 @@ function presupuesto() {
   window._presAddItem('Materiales / Recursos', 100);
   window._presAddItem('Horas de trabajo / Servicio', 150);
 }
+
+// ══════════════════════════════════════════════════════════════════════════
+//  MÓDULO: RESERVAS (Entrenamiento Personal)
+// ══════════════════════════════════════════════════════════════════════════
+
+let _resCfg = (function() {
+  try { return JSON.parse(localStorage.getItem('res-cfg') || 'null') || {}; } catch(_) { return {}; }
+})();
+function _resSaveCfg() { try { localStorage.setItem('res-cfg', JSON.stringify(_resCfg)); } catch(_) {} }
+function _resDiasDisp() { return _resCfg.dias || [0, 2, 4]; } // Dom=0, Mar=2, Jue=4
+function _resWA()       { return _resCfg.wa  || ''; }
+
+const _RES_DIA_NAMES    = ['Dom','Lun','Mar','Mié','Jue','Vie','Sáb'];
+const _RES_DIA_FULL     = ['Domingo','Lunes','Martes','Miércoles','Jueves','Viernes','Sábado'];
+const _RES_ESTADOS      = ['PENDIENTE','CONFIRMADA','COMPLETADA','CANCELADA'];
+const _RES_ESTADO_COLOR = { PENDIENTE:'#f59e0b', CONFIRMADA:'#22c55e', COMPLETADA:'#6366f1', CANCELADA:'#ef4444' };
+const _RES_MAX_PLAZAS   = 8;
+const _RES_HORA_INI     = '17:00';
+const _RES_HORA_FIN     = '18:30';
+const _RES_MONITOR      = 'SAMY';
+
+let _resTabActual = 'dashboard';
+let _resCalOffset = 0;
+
+// ── Capacidad ─────────────────────────────────────────────────────────────
+function _resParseDias(str) {
+  if (!str) return [];
+  const names = ['DOMINGO','LUNES','MARTES','MIERCOLES','JUEVES','VIERNES','SABADO'];
+  return String(str).split(/[,;\s\/]+/).flatMap(s => {
+    s = s.trim(); if (!s) return [];
+    const n = parseInt(s);
+    if (!isNaN(n) && n >= 0 && n <= 6) return [n];
+    const idx = names.findIndex(d => d.startsWith(sinTildes(s).slice(0,3)));
+    return idx >= 0 ? [idx] : [];
+  });
+}
+
+function _resAbonados(fecha) {
+  const dow    = new Date(fecha + 'T12:00:00').getDay();
+  const filtro = sinTildes((_resCfg.actividadFiltro || '').trim().toLowerCase());
+
+  // Derivados de inscripciones activas
+  const desdeIns = (DB.inscripciones || [])
+    .filter(ins => {
+      if ((ins.ESTADO || 'ACTIVA').toUpperCase() === 'BAJA') return false;
+      if (filtro) {
+        const act = (DB.actividades || []).find(a => String(a.ID) === String(ins.ID_ACTIVIDAD));
+        if (!act || !sinTildes((act.NOMBRE || '').toLowerCase()).includes(filtro)) return false;
+      }
+      return _resParseDias(ins.DIAS_SEMANA || ins.DIA_SEMANA).includes(dow);
+    })
+    .map(ins => {
+      const alu  = (DB.alumnos || []).find(a => String(a.ID_ALUMNO) === String(ins.ID_ALUMNO));
+      const nombre = [alu?.NOMBRE, alu?.APELLIDOS].filter(Boolean).join(' ') || ('Alumno #' + ins.ID_ALUMNO);
+      return { _tipo:'ins', ID: ins.ID_INSCRIPCION, NOMBRE: nombre, DIA_SEMANA: dow, TELEFONO: alu?.TELEFONO||'', ACTIVO:'SÍ' };
+    });
+
+  // Entradas manuales de la hoja ABONADOS (complemento para casos especiales)
+  const manuales = (DB.abonados || [])
+    .filter(a => Number(a.DIA_SEMANA) === dow && String(a.ACTIVO||'SÍ').toUpperCase().startsWith('S'))
+    .map(a => ({ ...a, _tipo:'manual' }));
+
+  // Deduplicar por nombre (por si un abonado manual coincide con inscripción)
+  const vistos = new Set();
+  return [...desdeIns, ...manuales].filter(a => {
+    const k = sinTildes((a.NOMBRE||'').toUpperCase());
+    if (vistos.has(k)) return false;
+    vistos.add(k); return true;
+  });
+}
+function _resOcupadas(fecha) {
+  return DB.reservas.filter(r => r.FECHA === fecha && r.ESTADO !== 'CANCELADA').length;
+}
+function _resTotalOcupadas(fecha) { return _resOcupadas(fecha) + _resAbonados(fecha).length; }
+function _resPlazasLibres(fecha)  { return _RES_MAX_PLAZAS - _resTotalOcupadas(fecha); }
+function _resFechaEsDisp(fecha) {
+  const d = new Date(fecha + 'T12:00:00');
+  return _resDiasDisp().includes(d.getDay());
+}
+
+// ── Main ──────────────────────────────────────────────────────────────────
+function reservas() {
+  document.getElementById('topbar-actions').innerHTML = '';
+  topbarBtn('+ Nueva reserva', () => modalReserva(), 'btn-primary');
+  topbarBtn('⚙ Configuración', () => _resModalConfig(), 'btn-secondary');
+  topbarBtn('📄 Política de reservas', () => window.open('politica-reservas.html','_blank'), 'btn-secondary');
+  topbarBtn('🔄 Recargar datos', () => { loadAllData().then(reservas).catch(e=>showToast(e.message,'error')); }, 'btn-secondary');
+
+  render(`
+    <div style="display:grid;gap:16px">
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        ${['dashboard','calendario','abonados','historial'].map(t =>
+          `<button class="btn ${_resTabActual===t?'btn-primary':'btn-secondary'}" style="font-size:13px"
+            onclick="_resTab('${t}')">${{dashboard:'📊 Dashboard',calendario:'📅 Calendario',abonados:'📌 Abonados',historial:'📋 Historial'}[t]}</button>`
+        ).join('')}
+      </div>
+      <div id="res-content"></div>
+    </div>`);
+
+  _resRenderTab();
+
+  // Recarga datos frescos en segundo plano y actualiza el tab cuando lleguen
+  loadAllData().then(() => _resRenderTab()).catch(()=>{});
+}
+
+function _resTab(t) {
+  _resTabActual = t;
+  document.querySelectorAll('[onclick^="_resTab"]').forEach(b => {
+    b.className = 'btn ' + (b.getAttribute('onclick').includes("'"+t+"'") ? 'btn-primary' : 'btn-secondary');
+    b.style.fontSize = '13px';
+  });
+  _resRenderTab();
+}
+
+function _resRenderTab() {
+  const c = document.getElementById('res-content');
+  if (!c) return;
+  if (_resTabActual === 'dashboard')   c.innerHTML = _resDashboardHtml();
+  else if (_resTabActual === 'calendario') c.innerHTML = _resCalHtml();
+  else if (_resTabActual === 'abonados')   c.innerHTML = _resAbonadosHtml();
+  else if (_resTabActual === 'historial')  c.innerHTML = _resHistorialHtml();
+}
+
+// ── DASHBOARD ───────────────────────────────────────────────────────────────
+function _resDashboardHtml() {
+  const hoy    = new Date().toISOString().slice(0,10);
+  const semIni = _resLunes(new Date()).toISOString().slice(0,10);
+  const semFin = new Date(+_resLunes(new Date()) + 6*86400000).toISOString().slice(0,10);
+
+  const activas    = DB.reservas.filter(r => r.ESTADO !== 'CANCELADA');
+  const hoyRes     = activas.filter(r => r.FECHA === hoy);
+  const semRes     = activas.filter(r => r.FECHA >= semIni && r.FECHA <= semFin);
+  const pendientes = DB.reservas.filter(r => (r.ESTADO||'PENDIENTE') === 'PENDIENTE');
+
+  // Próximas 6 sesiones disponibles
+  const proxDias = [];
+  const dBase = new Date(); dBase.setHours(0,0,0,0);
+  for (let i = 0; proxDias.length < 6 && i < 60; i++) {
+    const f = new Date(+dBase + i*86400000).toISOString().slice(0,10);
+    if (_resFechaEsDisp(f)) proxDias.push(f);
+  }
+
+  const diaCard = fecha => {
+    const abonadosDia = _resAbonados(fecha);
+    const nAbonados  = abonadosDia.length;
+    const nReservas  = _resOcupadas(fecha);
+    const total      = nAbonados + nReservas;
+    const libres     = _RES_MAX_PLAZAS - total;
+    const d2 = new Date(fecha+'T12:00:00');
+    const dStr = _RES_DIA_FULL[d2.getDay()] + ' ' + d2.getDate()+'/'+(d2.getMonth()+1);
+    const pct  = (total / _RES_MAX_PLAZAS) * 100;
+    const barColor = libres === 0 ? 'var(--red,#ef4444)' : libres <= 2 ? 'var(--amber,#f59e0b)' : 'var(--green)';
+    const resDelDia = DB.reservas.filter(r => r.FECHA === fecha && r.ESTADO !== 'CANCELADA');
+    const desglose  = [nAbonados ? `📌 ${nAbonados} abonado${nAbonados>1?'s':''}` : '', nReservas ? `${nReservas} reserva${nReservas>1?'s':''}` : ''].filter(Boolean).join(' + ') || 'Sin reservas';
+    return `<div class="card" style="padding:14px 16px">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+        <div style="font-size:13px;font-weight:700">${dStr}</div>
+        <div style="font-size:12px;font-weight:700;color:${barColor}">${libres===0?'Completo':libres+' libre'+(libres>1?'s':'')}</div>
+      </div>
+      <div style="font-size:11px;color:var(--text3);margin-bottom:8px">${_RES_HORA_INI}–${_RES_HORA_FIN} · ${_RES_MONITOR}</div>
+      <div style="height:4px;border-radius:2px;background:var(--border2);margin-bottom:6px">
+        <div style="width:${pct}%;height:100%;border-radius:2px;background:${barColor}"></div>
+      </div>
+      <div style="font-size:11px;color:var(--text3);margin-bottom:4px">${total}/${_RES_MAX_PLAZAS} · ${desglose}</div>
+      ${nAbonados ? `<div style="font-size:10px;line-height:1.7;margin-bottom:4px">${abonadosDia.map(a=>`<div style="color:var(--primary)">📌 ${esc(a.NOMBRE||'—')}</div>`).join('')}</div>` : ''}
+      ${resDelDia.length ? `<div style="font-size:10px;line-height:1.7;margin-bottom:4px">${resDelDia.map(r=>{const c=_RES_ESTADO_COLOR[r.ESTADO||'PENDIENTE']||'#6b7280';return`<div style="display:flex;align-items:center;gap:5px"><span style="width:5px;height:5px;border-radius:50%;background:${c};flex-shrink:0;display:inline-block"></span>${esc(r.NOMBRE_ALUMNO||r.NOMBRE_CLIENTE||'—')}</div>`;}).join('')}</div>` : ''}
+      ${libres > 0 ? `<button class="btn btn-secondary" style="font-size:12px;width:100%;margin-top:6px" onclick="modalReserva(null,'${fecha}')">+ Añadir</button>` : ''}
+    </div>`;
+  };
+
+  const proximas = DB.reservas
+    .filter(r => r.FECHA >= hoy && r.ESTADO !== 'CANCELADA')
+    .sort((a,b) => a.FECHA.localeCompare(b.FECHA))
+    .slice(0,8);
+
+  const filaProx = r => {
+    const color  = _RES_ESTADO_COLOR[r.ESTADO||'PENDIENTE'] || '#6b7280';
+    const dia    = new Date(r.FECHA+'T12:00:00');
+    const diaStr = _RES_DIA_FULL[dia.getDay()] + ' ' + dia.getDate()+'/'+(dia.getMonth()+1);
+    return `<div style="display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border2)">
+      <div style="width:4px;height:40px;border-radius:2px;background:${color};flex-shrink:0"></div>
+      <div style="flex:1;min-width:0">
+        <div style="font-size:13px;font-weight:600">${esc(r.NOMBRE_ALUMNO||r.NOMBRE_CLIENTE||'—')}</div>
+        <div style="font-size:11px;color:var(--text3)">${diaStr} · ${_RES_HORA_INI}–${_RES_HORA_FIN}</div>
+      </div>
+      <span style="font-size:11px;font-weight:600;padding:2px 8px;border-radius:10px;background:${color}22;color:${color}">${r.ESTADO||'PENDIENTE'}</span>
+      <button class="btn btn-sm btn-secondary" onclick='modalReserva(${jEsc(r)})'>Ver</button>
+    </div>`;
+  };
+
+  return `
+    <div style="display:grid;gap:16px">
+      <div class="kpis" style="margin-bottom:0">
+        <div class="kpi"><div class="kpi-n">${hoyRes.length}</div><div class="kpi-l">Hoy</div></div>
+        <div class="kpi"><div class="kpi-n">${semRes.length}</div><div class="kpi-l">Esta semana</div></div>
+        <div class="kpi"><div class="kpi-n" style="color:var(--amber,#f59e0b)">${pendientes.length}</div><div class="kpi-l">Pendientes</div></div>
+        <div class="kpi"><div class="kpi-n">${activas.length}</div><div class="kpi-l">Total activas</div></div>
+      </div>
+      <div>
+        <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--text3);margin-bottom:8px">Próximas sesiones</div>
+        <div style="display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(200px,1fr))">
+          ${proxDias.map(diaCard).join('')}
+        </div>
+      </div>
+      <div class="card" style="padding:18px 20px">
+        <div style="font-size:13px;font-weight:700;margin-bottom:12px">Próximas reservas</div>
+        ${proximas.length ? proximas.map(filaProx).join('') : '<p style="color:var(--text3);font-size:13px;margin:0">Sin reservas próximas</p>'}
+      </div>
+    </div>`;
+}
+
+// ── CALENDARIO ──────────────────────────────────────────────────────────────
+function _resLunes(d) {
+  const r = new Date(d); r.setHours(0,0,0,0);
+  const dow = r.getDay();
+  r.setDate(r.getDate() - (dow === 0 ? 6 : dow - 1));
+  return r;
+}
+
+function _resCalHtml() {
+  const lunes = new Date(+_resLunes(new Date()) + _resCalOffset * 7 * 86400000);
+  const dias  = Array.from({length:7}, (_,i) => new Date(+lunes + i*86400000));
+  const hoy   = new Date().toISOString().slice(0,10);
+  const diasDisp = _resDiasDisp();
+
+  const lunes_str   = lunes.toLocaleDateString('es-ES',{day:'numeric',month:'short'});
+  const domingo_str = dias[6].toLocaleDateString('es-ES',{day:'numeric',month:'short'});
+
+  const diaCard = (d) => {
+    const dow    = d.getDay();
+    const fecha  = d.toISOString().slice(0,10);
+    const esHoy  = fecha === hoy;
+    const isDisp = diasDisp.includes(dow);
+    const esPasado = fecha < hoy;
+
+    if (!isDisp) {
+      return `<div style="padding:12px;border-radius:var(--r);border:1px solid var(--border);opacity:.3;min-height:80px;display:flex;flex-direction:column;justify-content:flex-start">
+        <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--text3)">${_RES_DIA_NAMES[dow]}</div>
+        <div style="font-size:20px;font-weight:700;color:var(--text3);margin-top:2px">${d.getDate()}</div>
+      </div>`;
+    }
+
+    const abonadosDia = _resAbonados(fecha);
+    const nAbonados  = abonadosDia.length;
+    const nReservas  = _resOcupadas(fecha);
+    const total      = nAbonados + nReservas;
+    const libres     = _RES_MAX_PLAZAS - total;
+    const pct        = (total / _RES_MAX_PLAZAS) * 100;
+    const barColor   = libres === 0 ? 'var(--red,#ef4444)' : libres <= 2 ? 'var(--amber,#f59e0b)' : 'var(--green)';
+    const resDelDia  = DB.reservas.filter(r => r.FECHA === fecha && r.ESTADO !== 'CANCELADA');
+
+    return `<div style="padding:12px;border-radius:var(--r);border:1px solid ${esHoy?'var(--primary)':'var(--border)'};
+      background:${esHoy?'rgba(var(--primary-rgb,99,102,241),.06)':'var(--bg2)'};${esPasado?'opacity:.6':''}">
+      <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:6px">
+        <div>
+          <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:${esHoy?'var(--primary)':'var(--text3)'}">${_RES_DIA_NAMES[dow]}</div>
+          <div style="font-size:20px;font-weight:700;color:${esHoy?'var(--primary)':'var(--text)'};line-height:1.1">${d.getDate()}</div>
+        </div>
+        <div style="text-align:right">
+          <div style="font-size:17px;font-weight:800;color:${barColor};font-variant-numeric:tabular-nums">${total}<span style="font-size:11px;font-weight:500;color:var(--text3)">/${_RES_MAX_PLAZAS}</span></div>
+          <div style="font-size:9px;font-weight:700;color:${barColor};text-transform:uppercase">${libres===0?'completo':libres+' libre'+(libres>1?'s':'')}</div>
+        </div>
+      </div>
+      <div style="height:3px;border-radius:2px;background:var(--border2);margin-bottom:6px">
+        <div style="width:${pct}%;height:100%;border-radius:2px;background:${barColor}"></div>
+      </div>
+      <div style="font-size:10px;color:var(--text3);margin-bottom:4px">${_RES_HORA_INI}–${_RES_HORA_FIN}</div>
+      ${nAbonados ? `<div style="font-size:10px;line-height:1.6;margin-bottom:3px">${
+        abonadosDia.map(a => `<div style="color:var(--primary);cursor:pointer" onclick='modalAbonado(${JSON.stringify(a)})'>📌 ${esc(a.NOMBRE||'—')}</div>`).join('')
+      }</div>` : ''}
+      ${resDelDia.length ? `<div style="font-size:10px;line-height:1.6;margin-bottom:4px">${
+        resDelDia.map(r => {
+          const color = _RES_ESTADO_COLOR[r.ESTADO||'PENDIENTE'] || '#6b7280';
+          return `<div style="display:flex;align-items:center;gap:4px;cursor:pointer" onclick='modalReserva(${jEsc(r)})'>
+            <div style="width:5px;height:5px;border-radius:50%;background:${color};flex-shrink:0"></div>
+            <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(r.NOMBRE_ALUMNO||r.NOMBRE_CLIENTE||'—')}</span>
+          </div>`;
+        }).join('')
+      }</div>` : ''}
+      ${!esPasado && libres > 0 ? `<button class="btn btn-secondary" style="font-size:10px;width:100%;padding:3px 0;margin-top:3px" onclick="modalReserva(null,'${fecha}')">+ Reserva</button>` : ''}
+    </div>`;
+  };
+
+  const sesionDias = dias.filter(d => diasDisp.includes(d.getDay()));
+  const cols = sesionDias.length || 3;
+
+  return `
+    <div class="card" style="padding:14px 16px">
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:12px">
+        <button class="btn btn-secondary" style="padding:5px 10px;font-size:13px" onclick="_resCalSemana(-1)">‹</button>
+        <span style="font-size:13px;font-weight:600;flex:1;text-align:center">${lunes_str} — ${domingo_str}</span>
+        <button class="btn btn-secondary" onclick="_resCalSemana(0)" style="font-size:12px;padding:4px 8px">Hoy</button>
+        <button class="btn btn-secondary" style="padding:5px 10px;font-size:13px" onclick="_resCalSemana(1)">›</button>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(${cols},1fr);gap:8px">
+        ${sesionDias.map(diaCard).join('')}
+      </div>
+    </div>`;
+}
+
+function _resCalSemana(d) {
+  if (d === 0) _resCalOffset = 0;
+  else _resCalOffset += d;
+  _resRenderTab();
+}
+
+// ── ABONADOS ────────────────────────────────────────────────────────────────
+function _resAbonadosHtml() {
+  const lista = DB.abonados || [];
+  const porDia = {};
+  _resDiasDisp().forEach(d => { porDia[d] = lista.filter(a => Number(a.DIA_SEMANA) === d && String(a.ACTIVO||'SÍ').toUpperCase().startsWith('S')); });
+
+  const filtro  = _resCfg.actividadFiltro || '';
+  const totalActivos = _resDiasDisp().reduce((s,d) => {
+    const f0 = new Date().toISOString().slice(0,10);
+    // find next occurrence of this dow
+    const base = new Date(); base.setHours(12,0,0,0);
+    for (let i=0;i<7;i++) { const t = new Date(+base+i*86400000); if(t.getDay()===d){ return s + _resAbonados(t.toISOString().slice(0,10)).length; } }
+    return s;
+  }, 0);
+
+  const filaAbonado = a => {
+    const esMod = a._tipo === 'manual';
+    return `<div style="display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border2)">
+      <div style="width:4px;height:36px;border-radius:2px;background:var(--primary);flex-shrink:0"></div>
+      <div style="flex:1;min-width:0">
+        <div style="font-size:13px;font-weight:600">${esc(a.NOMBRE||'—')}</div>
+        <div style="font-size:11px;color:var(--text3)">${_RES_DIA_FULL[Number(a.DIA_SEMANA)]||'—'}${a.TELEFONO?' · '+esc(a.TELEFONO):''} · <em style="opacity:.7">${esMod?'manual':'desde inscripciones'}</em></div>
+      </div>
+      ${esMod ? `<button class="btn btn-sm btn-secondary" onclick='modalAbonado(${JSON.stringify(a)})'>Editar</button>` : ''}
+    </div>`;
+  };
+
+  return `
+    <div style="display:grid;gap:14px">
+      <div class="card" style="padding:14px 20px">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
+          <div>
+            <div style="font-size:13px;font-weight:700">Clientes con mensualidad fija</div>
+            <div style="font-size:11px;color:var(--text3);margin-top:2px">Derivados de inscripciones activas${filtro?' · filtro: '+esc(filtro):''}</div>
+          </div>
+          <button class="btn btn-secondary" style="font-size:12px" onclick="modalAbonado()">+ Manual</button>
+        </div>
+        ${filtro ? '' : `<div style="background:var(--amber,#f59e0b)1a;border:1px solid var(--amber,#f59e0b)44;border-radius:6px;padding:8px 12px;font-size:12px;margin-bottom:12px">
+          ⚙️ Sin filtro configurado — se muestran <strong>todas</strong> las inscripciones activas con días que coincidan. Configura el nombre de actividad para limitar solo a entrenamiento.
+        </div>`}
+      </div>
+      ${_resDiasDisp().map(dow => {
+        const base = new Date(); base.setHours(12,0,0,0);
+        let proxFecha = '';
+        for (let i=0;i<7;i++) { const t=new Date(+base+i*86400000); if(t.getDay()===dow){proxFecha=t.toISOString().slice(0,10);break;} }
+        const ab = proxFecha ? _resAbonados(proxFecha) : [];
+        return `<div class="card" style="padding:12px 16px">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
+            <div style="font-size:13px;font-weight:700;color:var(--primary)">${_RES_DIA_FULL[dow]}</div>
+            <div style="font-size:12px;color:var(--text3)">${ab.length}/${_RES_MAX_PLAZAS} plazas · quedan ${_RES_MAX_PLAZAS-ab.length}</div>
+          </div>
+          ${ab.length
+            ? ab.map(filaAbonado).join('')
+            : `<div style="font-size:12px;color:var(--text3)">Sin abonados para este día</div>`}
+        </div>`;
+      }).join('')}
+    </div>`;
+}
+
+function modalAbonado(a) {
+  a = a || {};
+  const isNew = !a.ID_ABONADO;
+  const diaOps = [0,1,2,3,4,5,6].map(d =>
+    `<option value="${d}" ${Number(a.DIA_SEMANA||2)===d?'selected':''}>${_RES_DIA_FULL[d]}</option>`).join('');
+
+  openModal(isNew ? 'Nuevo abonado' : 'Editar abonado', `
+    <div class="form-grid">
+      <div class="field span2"><label>Nombre <span class="req">*</span></label>
+        <input id="ab-nombre" class="upper" value="${esc(a.NOMBRE||'')}"></div>
+      <div class="field"><label>Día asignado</label>
+        <select id="ab-dia">${diaOps}</select></div>
+      <div class="field"><label>Activo</label>
+        <select id="ab-activo">
+          <option value="SÍ" ${String(a.ACTIVO||'SÍ').toUpperCase().startsWith('S')?'selected':''}>Sí</option>
+          <option value="NO" ${String(a.ACTIVO||'').toUpperCase()==='NO'?'selected':''}>No (baja)</option>
+        </select></div>
+      <div class="field"><label>Teléfono</label>
+        <input id="ab-tel" type="tel" value="${esc(a.TELEFONO||'')}"></div>
+      <div class="field"><label>Email</label>
+        <input id="ab-email" type="email" value="${esc(a.EMAIL||'')}"></div>
+      <div class="field span2"><label>Notas</label>
+        <textarea id="ab-notas" rows="2">${esc(a.NOTAS||'')}</textarea></div>
+    </div>`,
+    `<button class="btn btn-secondary" onclick="closeModal()">Cancelar</button>
+     <button class="btn btn-primary" id="ab-save-btn" onclick="guardarAbonado('${a.ID_ABONADO||''}')">Guardar</button>`,
+    'sm'
+  );
+}
+
+async function guardarAbonado(id) {
+  const btn = document.getElementById('ab-save-btn');
+  if (btn) btn.disabled = true;
+  try {
+    const nombre = document.getElementById('ab-nombre')?.value.trim();
+    if (!nombre) throw new Error('El nombre es obligatorio');
+    const row = {
+      NOMBRE:      nombre.toUpperCase(),
+      DIA_SEMANA:  document.getElementById('ab-dia')?.value || '2',
+      ACTIVO:      document.getElementById('ab-activo')?.value || 'SÍ',
+      TELEFONO:    document.getElementById('ab-tel')?.value.trim() || '',
+      EMAIL:       document.getElementById('ab-email')?.value.trim() || '',
+      NOTAS:       document.getElementById('ab-notas')?.value.trim() || '',
+    };
+    if (!id) row.FECHA_ALTA = new Date().toISOString().slice(0,10);
+    await writeToSheet('ABONADOS', row, id || null);
+    await loadAllData();
+    showToast('Abonado guardado');
+    closeModal();
+    _resRenderTab();
+  } catch(err) {
+    showToast(err.message || 'Error al guardar', 'error');
+    if (btn) btn.disabled = false;
+  }
+}
+
+// ── HISTORIAL ───────────────────────────────────────────────────────────────
+function _resHistorialHtml() {
+  const lista = [...DB.reservas].sort((a,b) => b.FECHA.localeCompare(a.FECHA));
+  return `
+    <div class="card" style="padding:14px 20px">
+      <div style="font-size:13px;font-weight:700;margin-bottom:12px">Historial de reservas</div>
+      ${lista.length === 0 ? '<p style="color:var(--text3);font-size:13px;margin:0">Sin reservas registradas.</p>' :
+        `<div class="table-wrap"><table>
+          <thead><tr><th>Fecha</th><th>Horario</th><th>Cliente</th><th>Plazas</th><th>Estado</th><th></th></tr></thead>
+          <tbody>${lista.map(r => {
+            const color = _RES_ESTADO_COLOR[r.ESTADO||'PENDIENTE'] || '#6b7280';
+            const d     = new Date(r.FECHA+'T12:00:00');
+            const dStr  = _RES_DIA_NAMES[d.getDay()] + ' ' + d.getDate()+'/'+(d.getMonth()+1)+'/'+d.getFullYear();
+            const ocup  = _resTotalOcupadas(r.FECHA);
+            return `<tr>
+              <td style="font-size:12px">${dStr}</td>
+              <td class="mono" style="font-size:12px">${_RES_HORA_INI}–${_RES_HORA_FIN}</td>
+              <td><strong>${esc(r.NOMBRE_ALUMNO||r.NOMBRE_CLIENTE||'—')}</strong><br><span style="font-size:11px;color:var(--text3)">${esc(r.EMAIL_CLIENTE||r.EMAIL||'')}${(r.TELEFONO_CLIENTE||r.TELEFONO)?' · '+(r.TELEFONO_CLIENTE||r.TELEFONO):''}</span></td>
+              <td style="font-size:12px;font-variant-numeric:tabular-nums">${ocup}/${_RES_MAX_PLAZAS}</td>
+              <td><span style="font-size:11px;font-weight:600;padding:2px 8px;border-radius:10px;background:${color}22;color:${color}">${r.ESTADO||'PENDIENTE'}</span></td>
+              <td><button class="btn btn-sm btn-secondary" onclick='modalReserva(${jEsc(r)})'>Ver</button></td>
+            </tr>`;
+          }).join('')}</tbody>
+        </table></div>`
+      }
+    </div>`;
+}
+
+// ── MODAL RESERVA ────────────────────────────────────────────────────────────
+let _rvAluList = [];
+function _rvSelAlumno() {
+  const sel = document.getElementById('rv-alu-sel');
+  if (!sel || !sel.value) return;
+  const a = _rvAluList[parseInt(sel.value, 10)] || {};
+  const nEl = document.getElementById('rv-nombre');
+  const eEl = document.getElementById('rv-email');
+  const tEl = document.getElementById('rv-tel');
+  if (nEl) nEl.value = ((a.NOMBRE||'')+' '+(a.APELLIDOS||'')).trim().toUpperCase();
+  if (eEl) eEl.value = a.EMAIL||'';
+  if (tEl) tEl.value = a.TELEFONO||'';
+}
+
+function modalReserva(r, fechaDefault) {
+  r = r || {};
+  const isNew  = !r.ID_RESERVA;
+  const fecha  = r.FECHA || fechaDefault || '';
+  const libres = fecha ? _resPlazasLibres(fecha) : null;
+
+  const estadoOps = _RES_ESTADOS.map(e =>
+    `<option value="${e}" ${(r.ESTADO||'PENDIENTE')===e?'selected':''}>${e}</option>`).join('');
+
+  const nAbonados = fecha ? _resAbonados(fecha).length : 0;
+  const nReservas = fecha ? _resOcupadas(fecha) : 0;
+  const desgloseTxt = fecha ? ` · ${[nAbonados?`📌 ${nAbonados} abonado${nAbonados>1?'s':''}`:'',(nReservas?`${nReservas} reserva${nReservas>1?'s':''}`:'')].filter(Boolean).join(' + ')||'0 reservas'}` : '';
+
+  let capacidadHtml = '';
+  if (fecha && isNew) {
+    if (libres <= 0) {
+      capacidadHtml = `<div style="background:var(--red,#ef4444)1a;border:1px solid var(--red,#ef4444)44;border-radius:6px;padding:10px 12px;font-size:13px;color:var(--red,#ef4444);font-weight:600;margin-bottom:12px">⛔ Sesión completa — no quedan plazas para esta fecha${desgloseTxt}.</div>`;
+    } else if (libres <= 2) {
+      capacidadHtml = `<div style="background:var(--amber,#f59e0b)1a;border:1px solid var(--amber,#f59e0b)44;border-radius:6px;padding:10px 12px;font-size:13px;color:var(--amber,#f59e0b);font-weight:600;margin-bottom:12px">⚠️ Quedan ${libres} plaza${libres>1?'s':''}${desgloseTxt}.</div>`;
+    } else {
+      capacidadHtml = `<div style="background:var(--green)1a;border:1px solid var(--green)44;border-radius:6px;padding:10px 12px;font-size:13px;color:var(--green);font-weight:600;margin-bottom:12px">✅ ${libres} libre${libres>1?'s':''} de ${_RES_MAX_PLAZAS}${desgloseTxt} · ${_RES_HORA_INI}–${_RES_HORA_FIN}</div>`;
+    }
+  }
+
+  const _rNombre = r.NOMBRE_ALUMNO||r.NOMBRE_CLIENTE||'';
+  const _rTel    = r.TELEFONO_CLIENTE||r.TELEFONO||'';
+  const _rEmail  = r.EMAIL_CLIENTE||r.EMAIL||'';
+  const waBtn = _rTel
+    ? `<a class="btn btn-secondary" style="font-size:12px;text-decoration:none;display:inline-flex;align-items:center;gap:5px"
+        href="https://wa.me/${String(_rTel).replace(/\D/g,'')}?text=${encodeURIComponent('Hola, tu reserva está confirmada para el '+fecha+' de '+_RES_HORA_INI+' a '+_RES_HORA_FIN+'.')}"
+        target="_blank">📲 WhatsApp cliente</a>`
+    : '';
+  const emailBtn = _rEmail
+    ? `<a class="btn btn-secondary" style="font-size:12px;text-decoration:none"
+        href="mailto:${esc(_rEmail)}?subject=${encodeURIComponent('Confirmación de reserva — SM Academia')}&body=${encodeURIComponent('Hola '+_rNombre+',\n\nTu reserva ha sido confirmada para el '+fecha+' de '+_RES_HORA_INI+' a '+_RES_HORA_FIN+'.\n\nUn saludo,\nSM Academia')}"
+        >✉️ Email cliente</a>`
+    : '';
+  const notifBtns = (!isNew && (waBtn || emailBtn))
+    ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;padding-top:14px;border-top:1px solid var(--border)">${waBtn}${emailBtn}</div>`
+    : '';
+
+  const aluFutbol = isNew ? (DB.inscripciones||[])
+    .filter(i => {
+      const lin = String(i.LINEA||'').toUpperCase();
+      return (lin === 'SM FÚTBOL' || lin === 'FÚTBOL' || lin === 'FUTBOL') && String(i.ESTADO||'').toUpperCase() === 'ACTIVA';
+    })
+    .reduce((acc, i) => {
+      const alu = (DB.alumnos||[]).find(a => String(a.ID_ALUMNO) === String(i.ID_ALUMNO));
+      if (!alu) return acc;
+      if (acc.some(x => String(x.ID_ALUMNO) === String(alu.ID_ALUMNO))) return acc;
+      const cli = (DB.clientes||[]).find(c => String(c.ID_CLIENTE) === String(alu.ID_CLIENTE));
+      acc.push({
+        ID_ALUMNO: alu.ID_ALUMNO,
+        NOMBRE:    alu.NOMBRE    || i.NOMBRE    || '',
+        APELLIDOS: alu.APELLIDOS || i.APELLIDOS || '',
+        EMAIL:     cli?.EMAIL    || i.EMAIL     || '',
+        TELEFONO:  cli?.TELEFONO || cli?.TELÉFONO || i.TELEFONO || '',
+      });
+      return acc;
+    }, [])
+    .sort((a,b)=>((a.NOMBRE||'')+' '+(a.APELLIDOS||'')).localeCompare((b.NOMBRE||'')+' '+(b.APELLIDOS||''),'es'))
+    : [];
+  if (isNew) _rvAluList = aluFutbol;
+  const selectorAlu = isNew ? `
+    <div class="field span2">
+      <label>Jugador inscrito <span class="req">*</span></label>
+      <select id="rv-alu-sel" onchange="_rvSelAlumno()">
+        <option value="">— Selecciona un jugador —</option>
+        ${aluFutbol.map((a,i)=>`<option value="${i}">${esc((a.NOMBRE||'')+' '+(a.APELLIDOS||''))}</option>`).join('')}
+      </select>
+      ${!aluFutbol.length ? `<p style="font-size:12px;color:var(--amber,#f59e0b);margin:4px 0 0">⚠️ No hay jugadores con inscripción activa en SM Fútbol.</p>` : ''}
+    </div>` : '';
+  const selectorScript = '';
+
+  openModal(isNew ? 'Nueva reserva' : 'Editar reserva', `
+    ${capacidadHtml}
+    <div class="form-grid">
+      ${selectorAlu}
+      <div class="field"><label>Fecha <span class="req">*</span></label>
+        <input id="rv-fecha" type="date" value="${esc(fecha)}"></div>
+      <div class="field"><label>Estado</label>
+        <select id="rv-estado">${estadoOps}</select></div>
+      <div class="field"><label>Nombre <span class="req">*</span></label>
+        <input id="rv-nombre" class="upper" value="${esc(_rNombre||'')}"></div>
+      <div class="field"><label>Teléfono (WhatsApp)</label>
+        <input id="rv-tel" type="tel" value="${esc(_rTel||'')}"></div>
+      <div class="field span2"><label>Email</label>
+        <input id="rv-email" type="email" value="${esc(_rEmail||'')}"></div>
+      <div class="field span2"><label>Notas (visibles al cliente)</label>
+        <textarea id="rv-notas" rows="2">${esc(r.NOTAS||'')}</textarea></div>
+      <div class="field span2"><label>Notas internas</label>
+        <textarea id="rv-notas-int" rows="2">${esc(r.NOTAS_INTERNAS||'')}</textarea></div>
+    </div>
+    ${notifBtns}${selectorScript}`,
+    `${!isNew ? `<button class="btn btn-secondary" style="color:var(--red)" onclick="if(confirm('¿Cancelar esta reserva?')){_resCambiarEstado('${r.ID_RESERVA}','CANCELADA')}">Cancelar cita</button>` : ''}
+     <button class="btn btn-secondary" onclick="closeModal()">Cerrar</button>
+     <button class="btn btn-primary" id="rv-save-btn" onclick="guardarReserva('${r.ID_RESERVA||''}')">Guardar</button>`,
+    'md'
+  );
+}
+
+async function guardarReserva(id) {
+  const btn = document.getElementById('rv-save-btn');
+  if (btn) btn.disabled = true;
+  try {
+    const nombre = document.getElementById('rv-nombre')?.value.trim();
+    const fecha  = document.getElementById('rv-fecha')?.value;
+    if (!id) {
+      const sel = document.getElementById('rv-alu-sel');
+      if (sel && !sel.value) throw new Error('Selecciona un jugador inscrito');
+    }
+    if (!nombre) throw new Error('El nombre del jugador es obligatorio');
+    if (!fecha)  throw new Error('La fecha es obligatoria');
+    if (!_resFechaEsDisp(fecha)) throw new Error('La fecha debe ser Martes, Jueves o Domingo');
+    if (!id) {
+      const libres = _resPlazasLibres(fecha);
+      if (libres <= 0) throw new Error('La sesión de ese día está completa (8/8 plazas)');
+    }
+    const row = {
+      NOMBRE_ALUMNO:    nombre.toUpperCase(),
+      EMAIL_CLIENTE:    document.getElementById('rv-email')?.value.trim() || '',
+      TELEFONO_CLIENTE: document.getElementById('rv-tel')?.value.trim() || '',
+      FECHA:          fecha,
+      HORA_INI:       _RES_HORA_INI,
+      HORA_FIN:       _RES_HORA_FIN,
+      MONITOR:        _RES_MONITOR,
+      ESTADO:         document.getElementById('rv-estado')?.value || 'PENDIENTE',
+      NOTAS:          document.getElementById('rv-notas')?.value.trim() || '',
+      NOTAS_INTERNAS: document.getElementById('rv-notas-int')?.value.trim() || '',
+    };
+    if (!id) row.FECHA_CREACION = new Date().toISOString().slice(0,10);
+    const saved = await writeToSheet('RESERVAS', row, id || null);
+    // Enviar aviso por email a la familia si es una reserva NUEVA con email
+    if (!id && row.EMAIL_CLIENTE) {
+      const idCreada = saved?.id || '';
+      gasPost('ENVIAR_AVISO_RESERVA_ADMIN', {
+        email:     row.EMAIL_CLIENTE,
+        nombre:    row.NOMBRE_ALUMNO,
+        fecha:     row.FECHA,
+        horaIni:   row.HORA_INI,
+        horaFin:   row.HORA_FIN,
+        notas:     row.NOTAS || '',
+        idReserva: idCreada
+      }).then(r => {
+        if (!r.ok) showToast('Reserva guardada · aviso de email fallido', 'warning');
+      }).catch(()=>{});
+      showToast('Reserva guardada · email enviado a familia ✉️');
+    } else {
+      showToast('Reserva guardada');
+    }
+    await loadAllData();
+    _refreshBadgeReservas();
+    closeModal();
+    _resRenderTab();
+  } catch(err) {
+    showToast(err.message || 'Error al guardar', 'error');
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function _resCambiarEstado(id, estado) {
+  closeModal();
+  const r = DB.reservas.find(x => String(x.ID_RESERVA) === String(id));
+  if (!r) return;
+  await writeToSheet('RESERVAS', { ...r, ESTADO: estado }, id);
+  await loadAllData();
+  _refreshBadgeReservas();
+  showToast('Estado actualizado');
+  _resRenderTab();
+}
+
+// ── CONFIGURACIÓN DEL MÓDULO ─────────────────────────────────────────────────
+function _resModalConfig() {
+  const dias = _resDiasDisp();
+  const diaChecks = [0,1,2,3,4,5,6].map(d =>
+    `<label style="display:flex;align-items:center;gap:6px;cursor:pointer">
+      <input type="checkbox" value="${d}" ${dias.includes(d)?'checked':''} class="res-dia-chk">
+      ${_RES_DIA_FULL[d]}
+    </label>`).join('');
+
+  openModal('Configuración de Reservas', `
+    <div class="form-grid">
+      <div class="field span2">
+        <div style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:12px 14px;font-size:13px">
+          <strong>Sesión fija:</strong> ${_RES_HORA_INI}–${_RES_HORA_FIN} · Máx. ${_RES_MAX_PLAZAS} plazas · Monitor: ${_RES_MONITOR}
+        </div>
+      </div>
+      <div class="field span2"><label style="margin-bottom:6px;display:block">Días disponibles</label>
+        <div style="display:flex;flex-wrap:wrap;gap:12px">${diaChecks}</div>
+      </div>
+      <div class="field span2"><label>Filtrar abonados por nombre de actividad</label>
+        <input id="rcfg-act" placeholder="ej: entrenamiento" value="${esc(_resCfg.actividadFiltro||'')}">
+        <div style="font-size:11px;color:var(--text3);margin-top:3px">Texto que debe contener el nombre de la actividad en Inscripciones. Vacío = todas las inscripciones activas.</div>
+      </div>
+      <div class="field span2"><label>WhatsApp del entrenador</label>
+        <input id="rcfg-wa" type="tel" placeholder="+34 600 000 000" value="${esc(_resWA())}"></div>
+    </div>`,
+    `<button class="btn btn-secondary" onclick="closeModal()">Cancelar</button>
+     <button class="btn btn-primary" onclick="_resGuardarConfig()">Guardar</button>`,
+    'sm'
+  );
+}
+
+function _resGuardarConfig() {
+  const dias = [...document.querySelectorAll('.res-dia-chk:checked')].map(c => Number(c.value));
+  _resCfg.dias            = dias;
+  _resCfg.actividadFiltro = document.getElementById('rcfg-act')?.value.trim() || '';
+  _resCfg.wa              = document.getElementById('rcfg-wa')?.value.trim() || '';
+  _resSaveCfg();
+  closeModal();
+  showToast('Configuración guardada');
+  reservas();
+}
+
+// ══════════════════════════════════════════════════════════════════════════
+//  FIN MÓDULO RESERVAS
+// ══════════════════════════════════════════════════════════════════════════
 
 function configuracion() {
   document.getElementById('topbar-actions').innerHTML = '';
