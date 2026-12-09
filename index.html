@@ -6452,6 +6452,13 @@ function _pmFiltrar() {
           const isSel = String(a.ID_ALUMNO) === String(cur) ? 'selected' : '';
           return `<option value="${a.ID_ALUMNO}" ${isSel} data-search="${srch}">${esc(lbl)}</option>`;
         }).join('');
+    // Alumno 1: con búsqueda activa se muestra como lista para ver los resultados;
+    // si solo hay un resultado se selecciona directamente
+    if (selId === 'p-alu') {
+      const n = sel.options.length - 1;
+      sel.size = q && n > 0 ? Math.min(6, n + 1) : 1;
+      if (q && n === 1 && !cur) { sel.selectedIndex = 1; actualizarInscPago(); }
+    }
   });
 }
 
