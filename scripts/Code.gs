@@ -268,13 +268,14 @@ function migrarHorasATexto() {
     headers.forEach(function(h, i) { if (String(h).indexOf('HORA') !== -1) horaIdxs.push(i); });
     if (!horaIdxs.length) return;
     var data = sheet.getRange(2, 1, lastRow - 1, lastCol).getValues();
+    var dispM = sheet.getRange(2, 1, lastRow - 1, lastCol).getDisplayValues();
     data.forEach(function(row, ri) {
       horaIdxs.forEach(function(ci) {
         var v = row[ci];
         if (v instanceof Date) {
-          var formatted = Utilities.formatDate(v, 'Atlantic/Canary', 'HH:mm');
+          var formatted = _horaDesdeCelda_(v, dispM[ri][ci]);
           var cell = sheet.getRange(ri + 2, ci + 1);
-          cell.setNumberFormat('@STRING@');
+          cell.setNumberFormat('@');
           cell.setValue(formatted);
         }
       });
@@ -299,6 +300,10 @@ function sheetToJSON(book, sheetName) {
   var data    = sheet.getRange(1, 1, lastRow, lastCol).getValues();
   var headers = data[0].map(function(h) { return String(h).trim(); });
   var rows    = [];
+  // Las celdas de hora que Sheets interpreta como TIME llegan como Date de 1899 y, al
+  // formatearlas con otra zona horaria, se desplazan 46 min. Se lee el texto mostrado.
+  var disp = headers.some(function(h) { return h.indexOf('HORA') !== -1; })
+    ? sheet.getRange(1, 1, lastRow, lastCol).getDisplayValues() : null;
 
   for (var i = 1; i < data.length; i++) {
     var row     = data[i];
@@ -310,7 +315,7 @@ function sheetToJSON(book, sheetName) {
       var v = row[j];
       if (v instanceof Date) {
         if (h.indexOf('HORA') !== -1) {
-          obj[h] = Utilities.formatDate(v, 'Atlantic/Canary', 'HH:mm');
+          obj[h] = _horaDesdeCelda_(v, disp ? disp[i][j] : '');
         } else {
           obj[h] = Utilities.formatDate(v, Session.getScriptTimeZone(), 'yyyy-MM-dd');
         }
@@ -334,6 +339,12 @@ function sheetToJSON(book, sheetName) {
 //  (teléfonos, NIFs, IBANs, DNIs empiezan a veces por "+" y Sheets
 //   los interpreta como fórmula si la celda no tiene formato texto)
 // ===========================================================================
+function _horaDesdeCelda_(date, shown) {
+  var m = String(shown || '').trim().match(/^(\d{1,2}):(\d{2})/);
+  if (m) return ('0' + m[1]).slice(-2) + ':' + m[2];
+  return Utilities.formatDate(date, Session.getScriptTimeZone(), 'HH:mm');
+}
+
 function _isTextCol_(h) {
   return h.indexOf('HORA') !== -1
     || h === 'ALUMNOS_PRESENTES'
@@ -394,7 +405,7 @@ function appendRow(sheetName, rowObj) {
     var newRowNum = sheet.getLastRow() + 1;
     headers.forEach(function(h, i) {
       if (_isTextCol_(h)) {
-        sheet.getRange(newRowNum, i + 1).setNumberFormat('@STRING@');
+        sheet.getRange(newRowNum, i + 1).setNumberFormat('@');
       }
     });
     sheet.appendRow(newRow);
@@ -468,7 +479,7 @@ function appendBatch(sheetName, rows) {
       // Forzar formato texto ANTES de escribir
       headers.forEach(function(h, i) {
         if (_isTextCol_(h)) {
-          sheet.getRange(startRow, i + 1, matrix.length, 1).setNumberFormat('@STRING@');
+          sheet.getRange(startRow, i + 1, matrix.length, 1).setNumberFormat('@');
         }
       });
       sheet.getRange(startRow, 1, matrix.length, matrix[0].length).setValues(matrix);
@@ -520,7 +531,7 @@ function updateRow(sheetName, id, rowObj) {
         // Forzar formato texto ANTES de escribir
         headers.forEach(function(h, j) {
           if (_isTextCol_(h)) {
-            sheet.getRange(i + 1, j + 1).setNumberFormat('@STRING@');
+            sheet.getRange(i + 1, j + 1).setNumberFormat('@');
           }
         });
         sheet.getRange(i + 1, 1, 1, headers.length).setValues([updatedRow]);
