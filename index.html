@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>SM Academia — Sistema 360°</title>
-<meta name="app-version" content="2.4.0-20261211">
+<meta name="app-version" content="2.4.1-20261211">
 <script>
 // Eliminar service workers heredados y limpiar caché antigua
 if ('serviceWorker' in navigator) {
@@ -7414,7 +7414,7 @@ function _bancoRender() {
           ondrop="_bancoDrop(event)">
           <div style="font-size:32px;margin-bottom:8px">📂</div>
           <div style="font-size:14px;font-weight:600">Toca aquí para seleccionar el archivo</div>
-          <div style="font-size:12px;color:var(--text3);margin-top:4px">.xlsx / .xls / .csv</div>
+          <div style="font-size:12px;color:var(--text3);margin-top:4px">PDF / .xlsx / .xls / .csv</div>
         </label>
         <input type="file" id="banco-file" accept="*/*"
           style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden"
@@ -7456,6 +7456,9 @@ function _bancoCargar(file) {
   if (!file) return;
   showToast(`Cargando: ${file.name || 'archivo'} (${(file.size/1024).toFixed(1)} KB)`, 'info');
 
+  // PDF del extracto («Últimos movimientos» de la app BBVA)
+  if (/\.pdf$/i.test(file.name || '') || file.type === 'application/pdf') { _bancoLeerPDF(file); return; }
+
   // Si XLSX todavía no cargó, encolar y reintentar
   if (!window.XLSX) {
     _bancoPendingFile = file;
@@ -7476,9 +7479,9 @@ function _bancoCargar(file) {
   const esCSV  = /\.csv$/.test(nombre) || file.type === 'text/csv' || file.type === 'text/plain';
 
   // Rechazar formatos claramente incorrectos
-  const esInvalido = /\.(pdf|jpg|jpeg|png|gif|mp4|zip|rar)$/.test(nombre);
+  const esInvalido = /\.(jpg|jpeg|png|gif|mp4|zip|rar)$/.test(nombre);
   if (esInvalido) {
-    showToast('El PDF no se puede procesar. Usa el archivo Excel o CSV del extracto BBVA', 'error');
+    showToast('Formato no válido. Usa el PDF, Excel o CSV del extracto BBVA', 'error');
     return;
   }
 
@@ -7504,6 +7507,70 @@ function _bancoCargar(file) {
       } catch(_) { _bancoLeerComoTexto(file); }
     };
     r.readAsArrayBuffer(file);
+  }
+}
+
+// ── Extracto BBVA en PDF ─────────────────────────────────────────────────
+// Agrupa los textos del PDF por línea y reconstruye cada movimiento:
+// fecha | concepto (+ detalle en la línea «Fecha valor …») | importe | saldo.
+function _bancoParseLineasPDF(lineas) {
+  const reFecha = /^(\d{2})\/(\d{2})\/(\d{4})$/;
+  const reImp   = /^-?\d[\d.]*,\d{2}(\s*€)?$/;
+  const num = t => parseFloat(t.replace(/[€\s]/g, '').replace(/\./g, '').replace(',', '.'));
+  const movs = [];
+  let cur = null;
+  for (const ln of lineas) {
+    const toks = ln.filter(t => t.s && t.s !== '€');
+    if (!toks.length) continue;
+    const fm   = reFecha.exec(toks[0].s);
+    const imps = toks.filter(t => reImp.test(t.s));
+    if (fm && imps.length) {
+      if (cur) movs.push(cur);
+      cur = {
+        fecha: `${fm[3]}-${fm[2]}-${fm[1]}`,
+        concepto: toks.filter(t => t !== toks[0] && !imps.includes(t)).map(t => t.s).join(' '),
+        importe: num(imps[0].s),
+      };
+    } else if (cur) {
+      const txt = toks.map(t => t.s).join(' ');
+      if (/^BANCO BILBAO|^\d+\/\d+$|^Fecha\s+Concepto|^Últimos movimientos/.test(txt)) continue;
+      cur.concepto += ' ' + txt.replace(/^Fecha valor\s+\d{2}\/\d{2}\/\d{4}\s*/, '');
+    }
+  }
+  if (cur) movs.push(cur);
+  return movs.map(m => {
+    const concepto = m.concepto.replace(/\s+/g, ' ').trim();
+    return { fecha: m.fecha, concepto, importe: m.importe, cat: _bancoCatAuto(concepto, m.importe > 0) };
+  });
+}
+
+async function _bancoLeerPDF(file) {
+  showToast('Leyendo el PDF…', 'info');
+  try {
+    if (!window.pdfjsLib) {
+      await _loadScript('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js');
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    }
+    const doc = await window.pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+    const lineas = [];
+    for (let n = 1; n <= doc.numPages; n++) {
+      const tc = await (await doc.getPage(n)).getTextContent();
+      const items = tc.items.filter(it => it.str && it.str.trim())
+        .map(it => ({ x: it.transform[4], y: it.transform[5], s: it.str.trim() }))
+        .sort((a, b) => b.y - a.y || a.x - b.x);
+      let cur = null;
+      for (const it of items) {
+        if (cur && Math.abs(cur.y - it.y) <= 4) cur.it.push(it);
+        else { cur = { y: it.y, it: [it] }; lineas.push(cur); }
+      }
+    }
+    const movs = _bancoParseLineasPDF(lineas.map(l => l.it.sort((a, b) => a.x - b.x)));
+    if (!movs.length) { showToast('No se detectaron movimientos en el PDF', 'error'); return; }
+    _bancoMovs = movs; _bancoMatches = {};
+    _bancoAutoMatch(); _bancoRender();
+    showToast(`${movs.length} movimientos leídos del PDF`, 'success');
+  } catch (e) {
+    showToast('No se pudo leer el PDF: ' + (e.message || e), 'error');
   }
 }
 
@@ -7794,15 +7861,50 @@ function _bancoCatAuto(concepto, esIngreso) {
   return 'GASTO_OTROS';
 }
 
+const _BANCO_STOP = new Set(['del','los','las','con','por','para','sin','bizum','recibido','recibida','transferencia','abono','favor','euros','concepto',
+  'temprana','tardia','recogida','recogidas','acogida','acog','temp','tempr','rec','diciembre','noviembre','dic','nov','primaria','infantil','prim','infan',
+  'mes','bono','bonos','usos','campus','navidad','cole','colegio','extraescolar','extraescolares','pago','cuota','manana',
+  // nombres muy comunes: no bastan para identificar a una familia
+  'maria','jose','juan','carmen','luis','ana','francisco','antonio','manuel','pedro','miguel','angel','david','jesus','laura','sara','cesar','paulo']);
+function _bancoTokens(s) {
+  return sinTildes(String(s || '')).toLowerCase().replace(/[^a-z0-9ñ ]/g, ' ').split(/\s+/)
+    .filter(t => t.length >= 3 && !_BANCO_STOP.has(t));
+}
+// Palabras en común entre el concepto del movimiento y el alumno / la familia del pago
+function _bancoScoreNombre(concepto, p) {
+  const ct = new Set(_bancoTokens(concepto));
+  if (!ct.size) return 0;
+  const alu = DB.alumnos.find(a => String(a.ID_ALUMNO) === String(p.ID_ALUMNO));
+  const cli = DB.clientes.find(c => String(c.ID_CLIENTE) === String(p.ID_CLIENTE || alu?.ID_CLIENTE));
+  // Alumno del pago; si el pago es familiar (sin alumno), todos los hijos de la familia
+  const hijos = alu ? [alu] : (cli ? DB.alumnos.filter(x => String(x.ID_CLIENTE) === String(cli.ID_CLIENTE)) : []);
+  const nt = new Set([...hijos.flatMap(h => _bancoTokens((h.NOMBRE||'') + ' ' + (h.APELLIDOS||''))), ..._bancoTokens((cli?.NOMBRE||'') + ' ' + (cli?.APELLIDOS||''))]);
+  let n = 0; nt.forEach(t => { if (ct.has(t)) n++; });
+  return n;
+}
+// Movimientos sin concepto identificable: no se emparejan solos, hay que averiguar de quién son
+function _bancoSinConcepto(mov) {
+  return /sin concepto/i.test(mov.concepto || '') || !_bancoTokens(mov.concepto).length;
+}
 function _bancoAutoMatch() {
+  const idDe = p => String(p.ID_PAGO || p.ID || '');
   const pendientes = DB.pagos.filter(p => String(p.ESTADO||'').toUpperCase() === 'PENDIENTE');
-  _bancoMovs.forEach((mov, idx) => {
-    if (mov.importe <= 0) return;
-    const match = pendientes.find(p => {
-      const esp = parseFloat(p.TOTAL_ESPERADO || p.IMPORTE || 0);
-      return Math.abs(esp - mov.importe) <= 0.05 && !Object.values(_bancoMatches).includes(String(p.ID_PAGO||p.ID||''));
+  const usados = new Set(Object.values(_bancoMatches));
+  const candidatos = mov => pendientes.filter(p => !usados.has(idDe(p)) && Math.abs(esperadoDe(p) - mov.importe) <= 0.05);
+  // 1.ª pasada: mismo importe y coincidencia de nombre; 2.ª: importe único sin ambigüedad
+  [true, false].forEach(porNombre => {
+    _bancoMovs.forEach((mov, idx) => {
+      if (mov.importe <= 0 || _bancoMatches[idx] || _bancoSinConcepto(mov)) return;
+      const cands = candidatos(mov);
+      if (!cands.length) return;
+      if (porNombre) {
+        const sc = cands.map(p => ({ p, n: _bancoScoreNombre(mov.concepto, p) })).filter(x => x.n > 0).sort((a, b) => b.n - a.n);
+        if (!sc.length) return;
+        _bancoMatches[idx] = idDe(sc[0].p); usados.add(idDe(sc[0].p));
+      } else if (cands.length === 1) {
+        _bancoMatches[idx] = idDe(cands[0]); usados.add(idDe(cands[0]));
+      }
     });
-    if (match) _bancoMatches[idx] = String(match.ID_PAGO || match.ID || '');
   });
 }
 
@@ -7848,7 +7950,7 @@ function _bancoTabla() {
 
     return `<tr>
       <td style="font-size:12px;white-space:nowrap;color:var(--text3)">${mov.fecha}</td>
-      <td style="font-size:11px;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(mov.concepto)}">${esc(mov.concepto||'—')}</td>
+      <td style="font-size:11px;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(mov.concepto)}">${esc(mov.concepto||'—')}${mov.importe > 0 && _bancoSinConcepto(mov) ? ' <span style="font-size:10px;font-weight:700;background:var(--amber);color:#fff;padding:1px 6px;border-radius:8px">identificar</span>' : ''}</td>
       <td style="text-align:right;font-weight:700;color:${colorImp};white-space:nowrap;font-variant-numeric:tabular-nums">${mov.importe>0?'+':''}${fmtEur(mov.importe)}</td>
       <td>${catSel}</td>
       <td>${pagoSel}</td>
