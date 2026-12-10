@@ -1444,6 +1444,60 @@ function esMedioMesAlu(aluId) {
 }
 function precioMedioMes(ins, act) { return Math.round((parseFloat(ins.PRECIO_ACORDADO || act?.PRECIO || 0) || 0) * 50) / 100; }
 
+// Días de uso (asistencia a cualquier actividad de Atlántida) de un alumno de media jornada.
+// Límite por defecto 10 días/mes; se puede subir por familia (CLIENTES.MEDIO_MES_DIAS) en meses de 5 semanas.
+// Es un aviso, nunca un bloqueo: da igual si las semanas son contiguas o alternas.
+function limiteMedioMes(cliId) {
+  const c = DB.clientes.find(x => String(x.ID_CLIENTE) === String(cliId));
+  const n = parseInt(c?.MEDIO_MES_DIAS, 10);
+  return n > 0 ? n : 10;
+}
+function diasUsoMedioMes(aluId, mesKey, excluirFecha) {
+  const fechas = new Set();
+  for (const s of (DB.asistenciasExtra || [])) {
+    const f = String(s.FECHA || '').slice(0, 10);
+    if (!f.startsWith(mesKey) || f === excluirFecha) continue;
+    if (!String(s.ALUMNOS_PRESENTES || '').split(',').map(x => x.trim()).includes(String(aluId))) continue;
+    if (esActAtlantida(DB.actividades.find(a => String(a.ID) === String(s.ID_ACTIVIDAD)))) fechas.add(f);
+  }
+  return [...fechas].sort();
+}
+
+// El bono 10 usos de Atlántida no se ofrece a las familias de media jornada
+function _esBonoAtlantida(act) {
+  return !!act && esActAtlantida(act) && (String(act.ES_PACK||'').toUpperCase().startsWith('S') || esBonoUsos(act.NOMBRE||''));
+}
+function _ocultarBonoMedioMes() {
+  let medio = false;
+  const ia = document.getElementById('i-alu');
+  if (ia && ia.value) medio = esMedioMesAlu(ia.value);
+  const rc = document.getElementById('rc-cli-sel');
+  if (!medio && rc && rc.value && document.querySelector('input[name="rc-cli-modo"]:checked')?.value !== 'nuevo') medio = esMedioMesCli(rc.value);
+  const ca = document.getElementById('ca-act-nueva');
+  const alu = ca ? (ca.dataset.caAlu || '') : '';
+  if (!medio && ca && alu) medio = esMedioMesAlu(alu);
+  document.querySelectorAll('.ins-act-sel, .rc-act-sel, #ca-act-nueva').forEach(sel => {
+    if (medio) {
+      [...sel.options].forEach(o => {
+        const a = o.value ? DB.actividades.find(x => String(x.ID) === String(o.value)) : null;
+        if (_esBonoAtlantida(a)) { (sel._bonosOcultos = sel._bonosOcultos || []).push(o); o.remove(); }
+      });
+    } else if (sel._bonosOcultos && sel._bonosOcultos.length) {
+      sel._bonosOcultos.forEach(o => sel.appendChild(o)); sel._bonosOcultos = [];
+    }
+  });
+}
+(function() {
+  let t = null;
+  new MutationObserver(() => {
+    if (t) return;
+    t = requestAnimationFrame(() => { t = null; if (document.getElementById('i-alu') || document.getElementById('rc-cli-sel') || document.getElementById('ca-act-nueva')) _ocultarBonoMedioMes(); });
+  }).observe(document.documentElement, { childList: true, subtree: true });
+  document.addEventListener('change', e => {
+    if (e.target.matches && e.target.matches('#i-alu, #rc-cli-sel, input[name="rc-cli-modo"]')) _ocultarBonoMedioMes();
+  });
+})();
+
 function esperadoDe(p) { return parseFloat(p.TOTAL_ESPERADO || p.IMPORTE) || 0; }
 function _recibidoDe(p) { return parseFloat(p.TOTAL_RECIBIDO) || 0; }
 function _facturasConRecibido() {
@@ -1856,6 +1910,21 @@ function modalCliente(c) {
           <option value="" ${!/^S/i.test(String(c.MEDIO_MES||''))?'selected':''}>No — paga el mes completo</option>
           <option value="SÍ" ${/^S/i.test(String(c.MEDIO_MES||''))?'selected':''}>Sí — paga la mitad (10 días), sin bono ni dto. hermanos</option>
         </select></div>
+      <div class="field"><label>Días máx. al mes</label>
+        <input id="c-medio-dias" type="number" min="1" max="23" placeholder="10" value="${esc(c.MEDIO_MES_DIAS||'')}"></div>
+      <div class="field"><label>&nbsp;</label>
+        <div style="font-size:11px;color:var(--text3);line-height:1.4">Vacío = 10. Súbelo en meses de 5 semanas. Es un aviso, no un bloqueo.</div></div>
+      ${(() => {
+        if (!c.ID_CLIENTE || !/^S/i.test(String(c.MEDIO_MES||''))) return '';
+        const mesK = new Date().toISOString().slice(0,7), lim = limiteMedioMes(c.ID_CLIENTE);
+        const filas = DB.alumnos.filter(a => String(a.ID_CLIENTE) === String(c.ID_CLIENTE)).map(a => {
+          const f = diasUsoMedioMes(a.ID_ALUMNO, mesK);
+          if (!f.length && !esActAtlantida({CENTRO:a.CENTRO})) return '';
+          const col = f.length > lim ? 'var(--red)' : f.length === lim ? 'var(--amber)' : 'var(--green)';
+          return `<div style="font-size:12px;margin-top:3px"><strong style="color:${col}">${f.length}/${lim} días</strong> · ${esc((a.NOMBRE+' '+(a.APELLIDOS||'')).trim())}${f.length ? ' <span style="color:var(--text3)">('+f.map(x=>x.slice(8)+'/'+x.slice(5,7)).join(', ')+')</span>' : ''}</div>`;
+        }).join('');
+        return filas ? `<div class="field span2"><label>Días de uso este mes</label>${filas}</div>` : '';
+      })()}
       <div class="field span2"><label>Dirección</label>
         <input id="c-dir" class="upper" value="${esc(c.DIRECCIÓN||'')}"></div>
       <div class="field"><label>CP</label><input id="c-cp" value="${esc(c.CP||'')}"></div>
@@ -1887,6 +1956,7 @@ function guardarCliente(id) {
     IBAN:       document.getElementById('c-iban').value.trim(),
     ACTIVO:     document.getElementById('c-activo').value,
     MEDIO_MES:  document.getElementById('c-medio')?.value || '',
+    MEDIO_MES_DIAS: document.getElementById('c-medio-dias')?.value || '',
     'DIRECCIÓN':document.getElementById('c-dir').value.trim(),
     CP:         document.getElementById('c-cp').value.trim(),
     'POBLACIÓN':document.getElementById('c-pob').value.trim(),
@@ -3223,7 +3293,7 @@ function modalCambioActividad(aluId, inscId) {
       </div>
       <div class="field span2">
         <label>Nueva actividad <span class="req">*</span></label>
-        <select id="ca-act-nueva" onchange="_caActualizarPrecio()">${opsActNueva}</select>
+        <select id="ca-act-nueva" data-ca-alu="${esc(String(aluId))}" onchange="_caActualizarPrecio()">${opsActNueva}</select>
       </div>
       <div class="field">
         <label>Precio mensual (€)</label>
@@ -13955,11 +14025,19 @@ function cargarListaExtra() {
         }
         const borderColor = esBono ? '#7c3aed' : esSuelto ? 'var(--amber)' : 'var(--border2)';
         const aluDataId = String(a.ID_ALUMNO||a.ID||''); // ID fiable independientemente del nombre de columna
+        let medioBadge = '', medioAttr = '';
+        if (esActAtlantida(actObj) && esMedioMesAlu(aluDataId)) {
+          const usados = diasUsoMedioMes(aluDataId, String(fecha).slice(0,7), String(fecha)).length;
+          const lim    = limiteMedioMes(a.ID_CLIENTE);
+          const col    = usados >= lim ? 'var(--red)' : usados >= lim - 1 ? 'var(--amber)' : 'var(--green)';
+          medioBadge = `<span style="margin-left:auto;font-size:11px;padding:1px 7px;border-radius:10px;font-weight:600;background:${col};color:#fff" title="Días de uso este mes (sin contar hoy)">½ mes · ${usados}/${lim}</span>`;
+          medioAttr  = ` data-medio="1" data-usados="${usados}" data-lim="${lim}"`;
+        }
         return `
         <label style="display:flex;align-items:center;gap:10px;padding:8px;border-radius:6px;cursor:pointer;border:1px solid ${borderColor};font-size:13px;${prevIds.includes(aluDataId)?'background:var(--g4)':''}">
-          <input type="checkbox" data-id="${aluDataId}" ${prevIds.includes(aluDataId)||!prev?'checked':''} style="width:16px;height:16px">
+          <input type="checkbox" data-id="${aluDataId}"${medioAttr} ${prevIds.includes(aluDataId)||!prev?'checked':''} style="width:16px;height:16px">
           <span>${esc(a.NOMBRE)} ${esc(a.APELLIDOS||'')}</span>
-          ${badgeHtml}
+          ${badgeHtml}${medioBadge}
         </label>`;
       }).join('')}
     </div>
@@ -14024,6 +14102,14 @@ async function guardarAsistenciaExtra() {
   const checks = [...document.querySelectorAll('#lista-checks-extra input[type=checkbox]')];
   const presentes = checks.filter(c=>c.checked).map(c=>c.dataset.id);
   const notas = document.getElementById('as-notas')?.value.trim()||'';
+
+  // Familias de media jornada: avisar si superan el límite de días del mes (no bloquea: meses de 5 semanas)
+  const excede = checks.filter(c => c.checked && c.dataset.medio === '1' && (+c.dataset.usados + 1) > +c.dataset.lim)
+    .map(c => (c.closest('label')?.querySelector('span')?.textContent || '').trim() + ' (' + (+c.dataset.usados + 1) + '/' + c.dataset.lim + ')');
+  if (excede.length && !confirm('Superan los días de media jornada de este mes:\n• ' + excede.join('\n• ') + '\n\n¿Guardar igualmente? (por ejemplo, en un mes de 5 semanas)')) {
+    if (btnGuardar) { btnGuardar.disabled = false; btnGuardar.textContent = 'Guardar asistencia'; }
+    return;
+  }
 
   const prevAll = DB.asistenciasExtra.filter(a => String(a.ID_ACTIVIDAD)===actId && String(a.FECHA)===fecha);
   const prev = prevAll.length ? prevAll[prevAll.length-1] : null;
