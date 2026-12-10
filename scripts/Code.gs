@@ -672,13 +672,21 @@ function nuevaPreinscripcion(data) {
     d.ACTIVIDAD_INTERES || d.actividad_interes ||
     (Array.isArray(d.actividades) ? d.actividades.join(', ') : '');
 
-  // Dedup: mismo alumno + mismo email (la hoja no tiene columna LINEA)
+  // Dedup: mismo alumno (nombre + apellidos) + mismo email + mismo centro + mismas actividades.
+  // Así un hermano con el mismo nombre de pila, o el mismo alumno en otra actividad
+  // (p. ej. campus semana 1 y semana 2), no se descartan como duplicado.
+  var apellidosNorm = stripAccents_(d.APELLIDOS_ALUMNO || d.apellidos_alumno || '').trim();
+  var centroNorm    = stripAccents_(d.CENTRO || d.centro || 'ESCALERITAS').trim();
+  var actividadNorm = stripAccents_(actividadInteres).trim();
   var existing = sheetToJSON(book, 'PREINSCRIPCIONES');
   var dup = existing.some(function(r) {
     if (String(r.ESTADO || '').toUpperCase() === 'RECHAZADA') return false;
     var mismoNombre = nombreNorm && stripAccents_(r.NOMBRE_ALUMNO || '') === nombreNorm;
+    var mismoApe    = stripAccents_(r.APELLIDOS_ALUMNO || '').trim() === apellidosNorm;
     var mismoEmail  = emailNorm  && String(r.EMAIL_TUTOR1 || r.EMAIL_TUTOR || '').toLowerCase() === emailNorm;
-    return mismoNombre && mismoEmail;
+    var mismoCentro = stripAccents_(r.CENTRO || 'ESCALERITAS').trim() === centroNorm;
+    var mismaAct    = stripAccents_(r.ACTIVIDADES || '').trim() === actividadNorm;
+    return mismoNombre && mismoApe && mismoEmail && mismoCentro && mismaAct;
   });
 
   if (dup) return { ok: false, duplicate: true };
@@ -721,6 +729,11 @@ function nuevaPreinscripcion(data) {
 
   var newRow = headers.map(function(h) {
     return rowObj[h] !== undefined ? rowObj[h] : '';
+  });
+  // Teléfono, NIF, IBAN… como texto: "+34 600…" se interpretaba como fórmula (#ERROR!)
+  var newRowNum = sheet.getLastRow() + 1;
+  headers.forEach(function(h, i) {
+    if (_isTextCol_(h)) sheet.getRange(newRowNum, i + 1).setNumberFormat('@');
   });
   sheet.appendRow(newRow);
 
