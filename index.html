@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>SM Academia — Sistema 360°</title>
-<meta name="app-version" content="2.3.1-20261210">
+<meta name="app-version" content="2.3.2-20261211">
 <script>
 // Eliminar service workers heredados y limpiar caché antigua
 if ('serviceWorker' in navigator) {
@@ -3873,7 +3873,6 @@ async function guardarRegistroCompleto() {
     const existAluCards  = []; // {card, aluId}
 
     for (const card of aluCards) {
-      aluIdx++;
       const existingAluId = card.querySelector('.alu-id-existente')?.value;
       if (existingAluId) {
         existAluCards.push({ card, aluId: existingAluId });
