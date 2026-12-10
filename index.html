@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>SM Academia — Sistema 360°</title>
-<meta name="app-version" content="2.3.2-20261211">
+<meta name="app-version" content="2.4.0-20261211">
 <script>
 // Eliminar service workers heredados y limpiar caché antigua
 if ('serviceWorker' in navigator) {
@@ -374,6 +374,9 @@ tr:hover td{background:#f8f8f8}
         </div>
         <div class="nav-item" onclick="navigate('listados')" data-page="listados">
           <span class="nav-icon">📋</span><span>Listados</span>
+        </div>
+        <div class="nav-item" onclick="navigate('altas-bajas')" data-page="altas-bajas">
+          <span class="nav-icon">🔄</span><span>Altas y bajas</span>
         </div>
       </div>
 
@@ -1083,7 +1086,7 @@ function applyRoleVisibility() {
     });
     ['preinscripciones','clientes','alumnos','actividades','inscripciones',
      'pagos','analisis-ingresos','banco','facturas','comunicacion','solicitudes',
-     'dashboard','cuadrante','extra-resumen','listados']
+     'dashboard','cuadrante','extra-resumen','listados','altas-bajas']
       .forEach(page => {
         const el = document.querySelector(`[data-page="${page}"]`);
         if (el) el.style.display = 'none';
@@ -1097,6 +1100,10 @@ function applyRoleVisibility() {
       if (el) el.style.display = 'none';
     });
   }
+
+  // Altas y bajas: admin/coordinador y AMPA de CEIP Escaleritas (Atlántida no recibe pago de actividades)
+  const navAb = document.querySelector('[data-page="altas-bajas"]');
+  if (navAb) navAb.style.display = (adminLike || (ampaRole && _centroAmpaMatch('CEIP ESCALERITAS', currentUser?.ampaId))) ? '' : 'none';
 
   // Solicitudes: solo admin/coordinador
   const navSol = document.querySelector('[data-page="solicitudes"]');
@@ -1151,6 +1158,7 @@ const PAGE_META = {
   'asistencias-extra':  { title: 'Asistencia',           sub: 'SM Extraescolares' },
   'cuadrante':          { title: 'Cuadrante semanal',    sub: 'Organización de actividades por franja horaria' },
   'listados':           { title: 'Listados de alumnos',  sub: 'Por actividad, ordenados por curso' },
+  'altas-bajas':        { title: 'Altas y bajas',        sub: 'Fechas de alta y baja en las actividades del centro' },
   'personal':           { title: 'Usuarios',               sub: 'Trabajadores, AMPA y familias' },
   'ausencias':          { title: 'Ausencias',            sub: 'Bajas, vacaciones y permisos' },
   'registro-horario':   { title: 'Registro horario',     sub: 'Control de entradas y salidas' },
@@ -1187,6 +1195,7 @@ const MODULES = {
   'asistencias-extra':  asistenciasExtra,
   'cuadrante':          cuadrante,
   'listados':           listados,
+  'altas-bajas':        altasBajas,
   'personal':           personal,
   'ausencias':          ausencias,
   'registro-horario':   registroHorario,
@@ -16036,6 +16045,100 @@ function _resGuardarConfig() {
 // ══════════════════════════════════════════════════════════════════════════
 //  FIN MÓDULO RESERVAS
 // ══════════════════════════════════════════════════════════════════════════
+
+// ══════════════════════════════════════════════════════════════════════════
+//  MÓDULO: ALTAS Y BAJAS (AMPA de CEIP Escaleritas cruza los pagos que recibe)
+// ══════════════════════════════════════════════════════════════════════════
+let _abMes = '', _abCentro = 'CEIP ESCALERITAS', _abQ = '';
+
+function altasBajas() {
+  document.getElementById('topbar-actions').innerHTML = '';
+  const ampa = isAmpa();
+  if (ampa && !_centroAmpaMatch('CEIP ESCALERITAS', currentUser?.ampaId)) {
+    render('<div class="stub"><div class="stub-icon">ℹ️</div><h2>Sin pagos de actividades</h2><p>El AMPA de este centro no recibe pago de actividades.</p></div>');
+    return;
+  }
+  if (!_abMes) _abMes = new Date().toISOString().slice(0, 7);
+  const centro = ampa ? 'CEIP ESCALERITAS' : _abCentro;
+  const [y, m] = _abMes.split('-').map(Number);
+  const ini = _abMes + '-01';
+  const fin = _abMes + '-' + String(new Date(y, m, 0).getDate()).padStart(2, '0');
+  const d10 = v => String(v || '').slice(0, 10);
+
+  const filas = [];
+  for (const i of DB.inscripciones) {
+    const act = DB.actividades.find(a => String(a.ID) === String(i.ID_ACTIVIDAD));
+    if (!act || !esExtraescolar(act.LINEA || i.LINEA || '')) continue;
+    if (_COM_SVC_RE.test(act.NOMBRE || '')) continue; // recogidas, bonos, cuotas, día suelto: no son actividades del AMPA
+    if (!sinTildes(act.CENTRO || '').toUpperCase().includes(sinTildes(centro).toUpperCase().replace('CEIP ', ''))) continue;
+    const alta = d10(i.FECHA_ALTA), baja = d10(i.FECHA_BAJA);
+    if (alta && alta > fin) continue;                 // todavía no había empezado
+    if (baja && baja < ini) continue;                 // ya estaba de baja antes del mes
+    const estado = String(i.ESTADO || '').toUpperCase();
+    if (!baja && estado === 'BAJA' && (!alta || alta < ini)) continue; // baja sin fecha, anterior al mes
+    const alu = DB.alumnos.find(a => String(a.ID_ALUMNO) === String(i.ID_ALUMNO));
+    if (!alu) continue;
+    const cli = DB.clientes.find(c => String(c.ID_CLIENTE) === String(alu.ID_CLIENTE));
+    filas.push({
+      alumno: (alu.NOMBRE + ' ' + (alu.APELLIDOS || '')).trim(), curso: alu.CURSO || '',
+      actividad: act.NOMBRE + (i.GRUPO ? ' · Gr.' + i.GRUPO : ''),
+      familia: cli ? (cli.NOMBRE + ' ' + (cli.APELLIDOS || '')).trim() : '',
+      alta, baja, estado, altaMes: !!alta && alta >= ini && alta <= fin, bajaMes: !!baja && baja >= ini && baja <= fin,
+    });
+  }
+  const q = sinTildes(_abQ.toLowerCase());
+  const vis = filas.filter(f => !q || sinTildes((f.alumno + ' ' + f.actividad + ' ' + f.familia).toLowerCase()).includes(q))
+    .sort((a, b) => a.actividad.localeCompare(b.actividad, 'es') || cursoOrder(a.curso) - cursoOrder(b.curso) || a.alumno.localeCompare(b.alumno, 'es'));
+  const nAltas = filas.filter(f => f.altaMes).length, nBajas = filas.filter(f => f.bajaMes).length;
+
+  const meses = [];
+  const hoy = new Date();
+  for (let k = -3; k <= 3; k++) { const d = new Date(hoy.getFullYear(), hoy.getMonth() + k, 1); meses.push(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0')); }
+  if (!meses.includes(_abMes)) meses.push(_abMes);
+  meses.sort();
+  const centros = [...new Set((DB.actividades || []).filter(a => esExtraescolar(a.LINEA || '')).map(a => (a.CENTRO || '').trim()).filter(Boolean))].sort();
+  const dmy = f => f ? fmtFecha(f) : '—';
+
+  render(`<div style="display:grid;gap:14px">
+    <div class="card" style="padding:14px 18px">
+      <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:end">
+        <div><label style="font-size:11px;font-weight:700;color:var(--text3);text-transform:uppercase;display:block;margin-bottom:4px">Mes</label>
+          <select onchange="_abMes=this.value;altasBajas()">${meses.map(k => `<option value="${k}" ${k === _abMes ? 'selected' : ''}>${k}</option>`).join('')}</select></div>
+        ${ampa ? '' : `<div><label style="font-size:11px;font-weight:700;color:var(--text3);text-transform:uppercase;display:block;margin-bottom:4px">Centro</label>
+          <select onchange="_abCentro=this.value;altasBajas()">${centros.map(c => `<option ${c === _abCentro ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></div>`}
+        <input class="search-input" placeholder="Buscar alumno, actividad o familia…" value="${esc(_abQ)}" oninput="_abQ=this.value;altasBajas()" style="flex:1;min-width:200px">
+        <button class="btn btn-secondary btn-sm" onclick="_abCsv()">↓ CSV</button>
+      </div>
+      <div style="margin-top:10px;font-size:13px;color:var(--text2)">
+        ${esc(centro)} · ${filas.length} inscripciones en el mes ·
+        <strong style="color:var(--green)">${nAltas} alta${nAltas === 1 ? '' : 's'}</strong> ·
+        <strong style="color:var(--red)">${nBajas} baja${nBajas === 1 ? '' : 's'}</strong>
+      </div>
+    </div>
+    <div class="card" style="padding:0">
+      <div class="table-wrap"><table style="font-size:13px">
+        <thead><tr><th>Actividad</th><th>Alumno</th><th>Curso</th><th>Familia</th><th>Alta</th><th>Baja</th><th>Estado</th></tr></thead>
+        <tbody>${vis.map(f => `<tr>
+          <td>${esc(f.actividad)}</td><td><strong>${esc(f.alumno)}</strong></td><td>${esc(f.curso)}</td><td>${esc(f.familia)}</td>
+          <td style="${f.altaMes ? 'color:var(--green);font-weight:700' : ''}">${dmy(f.alta)}${f.altaMes ? ' ▲' : ''}</td>
+          <td style="${f.bajaMes ? 'color:var(--red);font-weight:700' : ''}">${dmy(f.baja)}${f.bajaMes ? ' ▼' : ''}</td>
+          <td>${badgeEstado(f.estado)}</td></tr>`).join('') || '<tr><td colspan="7"><div class="empty"><p>Sin inscripciones en este mes</p></div></td></tr>'}</tbody>
+      </table></div>
+    </div>
+    <div style="font-size:11px;color:var(--text3)">▲ alta dentro del mes · ▼ baja dentro del mes. Se listan las actividades del centro; las recogidas, bonos y días sueltos no se incluyen.</div>
+  </div>`);
+  window._abFilas = vis;
+}
+
+function _abCsv() {
+  const f = window._abFilas || [];
+  const csv = ['Actividad;Alumno;Curso;Familia;Alta;Baja;Estado']
+    .concat(f.map(x => [x.actividad, x.alumno, x.curso, x.familia, x.alta, x.baja, x.estado].map(v => String(v || '').replace(/;/g, ',')).join(';'))).join('\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = 'altas-bajas-' + _abMes + '.csv';
+  a.click();
+}
 
 function configuracion() {
   document.getElementById('topbar-actions').innerHTML = '';
