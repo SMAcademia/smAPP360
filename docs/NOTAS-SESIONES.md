@@ -46,7 +46,7 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 
 **Pendiente en WordPress**
 - [ ] Borrar a mano las respuestas de prueba de Jetpack (7399–7404, 7406, 7409, 7412, 7413).
-- [ ] Decidir qué hacer con la inscripción real del 23/11 (Campus Navidad Cuevas Torres) que no llegó a la hoja.
+- [x] Inscripción real del 23/11 (Campus Navidad Cuevas Torres): Samy confirma que ya está inscrita por otra vía; no se añade a la hoja.
 
 ---
 
