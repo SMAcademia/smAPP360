@@ -2504,7 +2504,7 @@ function preinscripciones() {
         <td>${esc(p.NOMBRE_TUTOR)} ${esc(p.APELLIDOS_TUTOR||'')}</td>
         <td>${esc(p.EMAIL_TUTOR||'—')}</td>
         <td>${esc(p.TELÉFONO_TUTOR||'—')}</td>
-        <td>${esc(p.ACTIVIDAD_INTERES||'—')}</td>
+        <td>${esc(p.ACTIVIDADES||p.ACTIVIDAD_INTERES||'—')}</td>
         <td>${badgeEstado(p.ESTADO||'RECIBIDA')}</td>
         <td style="white-space:nowrap">
           ${String(p.ESTADO||'RECIBIDA').toUpperCase()==='RECIBIDA' ? `
@@ -2596,7 +2596,7 @@ function guardarPreinscManual() {
     APELLIDOS_TUTOR:   (document.getElementById('pre-tape')?.value.trim()||'').toUpperCase(),
     EMAIL_TUTOR:       (document.getElementById('pre-email')?.value.trim()||'').toLowerCase(),
     'TELÉFONO_TUTOR':  document.getElementById('pre-tel')?.value.trim()||'',
-    ACTIVIDAD_INTERES: document.getElementById('pre-act')?.value||'',
+    ACTIVIDADES: document.getElementById('pre-act')?.value||'',
     LINEA:             document.getElementById('pre-linea')?.value||'EXTRAESCOLARES',
     CENTRO:            esExtraescolar(document.getElementById('pre-linea')?.value||'') ? (document.getElementById('pre-centro')?.value||'') : '',
     NOTAS:             document.getElementById('pre-notas')?.value.trim()||'',
@@ -2623,7 +2623,7 @@ function verPreinsc(id) {
       ${row2('NIF/DNI', p.NIF_TUTOR)}
       <div class="field"><label>Email</label><input readonly value="${esc(p.EMAIL_TUTOR||'')}"></div>
       <div class="field"><label>Teléfono</label><input readonly value="${esc(p['TELÉFONO_TUTOR']||'')}"></div>
-      <div class="field"><label>Actividad de interés</label><input readonly value="${esc(p.ACTIVIDAD_INTERES||'')}"></div>
+      <div class="field"><label>Actividad de interés</label><input readonly value="${esc(p.ACTIVIDADES||p.ACTIVIDAD_INTERES||'')}"></div>
       ${row2('Días disponibles', p.DIAS_DISPONIBLES)}
       ${row2('Canal', p.CANAL)}
       ${row2('Imagen autorizada', p.AUTORIZA_IMAGEN)}
@@ -2683,7 +2683,7 @@ function ejecutarConfirmacion(preinscId, cliIdExistente) {
 
   // Capturamos la actividad antes de cerrar el modal
   const pre = DB.preinscripciones.find(x => String(x.ID) === String(preinscId));
-  const actividadInteres = pre?.ACTIVIDAD_INTERES || '';
+  const actividadInteres = pre?.ACTIVIDADES || pre?.ACTIVIDAD_INTERES || '';
   const autorImg = pre?.AUTORIZA_IMAGEN || 'NO';
 
   const crearCliente = cliIdExistente
@@ -2731,12 +2731,12 @@ function ejecutarConfirmacion(preinscId, cliIdExistente) {
     loadAllData().then(() => {
       preinscripciones();
       // Abrir modal de inscripción pre-relleno con el alumno recién creado
-      const actMatch = DB.actividades.find(a =>
-        actividadInteres && (
-          sinTildes(a.NOMBRE||'').toLowerCase().includes(sinTildes(actividadInteres).toLowerCase()) ||
-          sinTildes(actividadInteres).toLowerCase().includes(sinTildes(a.NOMBRE||'').toLowerCase())
-        )
-      );
+      // ACTIVIDADES puede traer varias opciones separadas por coma (modalidad + recogidas)
+      const opcionesInt = String(actividadInteres).split(',').map(o => sinTildes(o).toLowerCase().trim()).filter(Boolean);
+      const actMatch = DB.actividades.find(a => {
+        const n = sinTildes(a.NOMBRE||'').toLowerCase().trim();
+        return n && opcionesInt.some(o => n.includes(o) || o.includes(n));
+      });
       showToast('✅ Alumno creado. Completa la inscripción y guarda.');
       modalInscripcion({ ID_ALUMNO: nuevoAluId, ID_ACTIVIDAD: actMatch?.ID || '' });
     });

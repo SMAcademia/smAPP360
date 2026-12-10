@@ -19,6 +19,24 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 
 ---
 
+## 2026-12-10 (noche) · chat Code
+
+**Hecho**
+- Leídas las notas del chat WordPress. Todo el repo usa ya la implementación única RPAbr (`index.html`, `reservar.html`, `inscripcion.html`); la app dejó de usar la `P6Ns`.
+- **ACTIVIDADES (varias opciones separadas por coma):** la hoja PREINSCRIPCIONES tiene la columna `ACTIVIDADES`, pero la app leía `ACTIVIDAD_INTERES`, que no existe, y mostraba «—». Ahora lee `ACTIVIDADES` (con respaldo al nombre antiguo), la preinscripción manual escribe `ACTIVIDADES` y, al confirmar, se prueba cada opción de la lista para sugerir la actividad.
+- **Teléfono/NIF/IBAN como texto:** `nuevaPreinscripcion` hacía `appendRow` sin formato de texto; ahora fuerza formato `@` en las columnas de texto antes de escribir, como el resto de altas. (También se corrigió el formato `@STRING@` por `@`, el de texto plano real.)
+- **Deduplicación:** antes comparaba solo nombre de pila + email, así que un hermano con el mismo nombre o el mismo alumno en otra actividad se descartaba. Ahora compara nombre + apellidos + email + centro + actividades.
+- **Copia obsoleta del plugin:** eliminado `sm-academia-inscripciones.php` (v1.2.0) del repo; el plugin real es el de WordPress.
+- Corregido un desfase de 46 min al leer horas (registro horario, sesiones) y arreglada la lectura de horas con formato texto.
+
+**Para el chat WordPress**
+- [ ] Nada obligatorio. El contrato del `doPost` no cambia (`NUEVA_PREINSCRIPCION` / `NUEVA_INSCRIPCION`). La dedup ahora es más permisiva: un mismo alumno con distinta actividad o centro ya no cuenta como `DUPLICADO`.
+
+**Pendiente (Samy)**
+- [ ] Redesplegar el Apps Script (Implementar → Administrar implementaciones → lápiz → Nueva versión) para que apliquen la dedup nueva, el texto en teléfonos y NIF, y los cambios de horas ya subidos.
+
+---
+
 ## 2026-12-10 (noche) · chat WordPress
 
 **Hecho**
@@ -60,9 +78,9 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 
 **Observaciones para el chat de Code** (no se ha tocado nada del GAS)
 - [x] **HTTP 400 en la respuesta del GAS — resuelto en el plugin (WordPress), el GAS no hacía nada mal.** La implementación responde con un 302 a una URL que solo admite GET; el plugin volvía a enviar el POST ahí y recibía un 400, aunque la fila ya se había guardado. Ahora `sm_gas_enviar()` envía el POST una vez (`redirection => 0`) y lee la respuesta con un GET a la cabecera `Location`. Probado con la respuesta de Jetpack 7402: fila PREINSC-003 y sin correo de aviso. Los avisos vuelven a distinguir `OK`, `DUPLICADO` y error real. Nada que hacer en Code.
-- [ ] **Teléfono.** `TELEFONO_TUTOR1` llega como `+34 600000000` (con espacio) y Sheets lo interpreta como fórmula → `#ERROR!`. Con `+34600000000` se guardó como `34600000000` (sin `+`). Guardar teléfono, NIF y similares como texto (formato de columna texto o prefijo `'`).
-- [ ] **Deduplicación.** El `Code.gs` del repo deduplica por nombre de alumno + email (comentario: «la hoja no tiene columna LINEA»); en las notas de WordPress del 23/11 figuraba «alumno + email + línea». Confirmar cuál es la versión desplegada. Aviso: solo compara el nombre de pila del alumno, no los apellidos.
-- [ ] **Copia obsoleta del plugin en el repo.** `sm-academia-inscripciones.php` (v1.2.0, acción `NUEVA_INSCRIPCION`) no es el que corre en la web (v1.3.0). Marcarlo como obsoleto o eliminarlo para que nadie lo suba por error.
+- [x] **Teléfono.** `TELEFONO_TUTOR1` llega como `+34 600000000` (con espacio) y Sheets lo interpreta como fórmula → `#ERROR!`. Con `+34600000000` se guardó como `34600000000` (sin `+`). Guardar teléfono, NIF y similares como texto (formato de columna texto o prefijo `'`).
+- [x] **Deduplicación.** El `Code.gs` del repo deduplica por nombre de alumno + email (comentario: «la hoja no tiene columna LINEA»); en las notas de WordPress del 23/11 figuraba «alumno + email + línea». Confirmar cuál es la versión desplegada. Aviso: solo compara el nombre de pila del alumno, no los apellidos.
+- [x] **Copia obsoleta del plugin en el repo.** `sm-academia-inscripciones.php` (v1.2.0, acción `NUEVA_INSCRIPCION`) no es el que corre en la web (v1.3.0). Marcarlo como obsoleto o eliminarlo para que nadie lo suba por error.
 
 **Pendiente en WordPress**
 - [x] Filas de prueba PREINSC-001/002/003 borradas de la hoja PREINSCRIPCIONES (10/12, a petición de Samy; la siguiente inscripción real será PREINSC-001).
