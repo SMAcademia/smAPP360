@@ -19,6 +19,17 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 
 ---
 
+## 2026-12-11 (6) · chat Code — Conciliación bancaria: PDF y emparejamiento por nombre
+
+**Hecho**
+- La herramienta de Banco acepta ahora el **PDF** «Últimos movimientos» de la app BBVA (antes lo rechazaba), además de Excel y CSV. Probado con el extracto del 10-dic: 59 movimientos, 3.026,20 €.
+- El emparejamiento automático ya no asigna por importe a ciegas: compara el concepto con el alumno o la familia del pago (incluye los hijos cuando el pago es familiar) y excluye nombres muy comunes. Los movimientos **sin concepto** o sin remitente no se emparejan solos: quedan con la etiqueta «identificar».
+
+**Para el chat WordPress**
+- Sin cambios en el contrato del `doPost`.
+
+---
+
 ## 2026-12-11 (5) · chat Code — Altas y bajas para el AMPA de CEIP Escaleritas
 
 **Hecho**
