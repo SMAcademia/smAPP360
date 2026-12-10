@@ -19,6 +19,13 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 
 ---
 
+## 2026-12-11 (4) · chat Code — Sugerencia de límite en meses de 5 semanas
+
+**Hecho**
+- Un mes se considera «de 5 semanas» si tiene 23 o más días laborables (lunes a viernes): dic-2026 y mar-2027, por ejemplo. En esos meses la app **sugiere** ampliar el límite de media jornada a 12 días: en la ficha del cliente (botón «Poner 12»), en el indicador del pase de lista («sug. 12») y en el aviso al superar el límite. Es solo una sugerencia: no cambia datos por sí sola. No descuenta festivos.
+
+---
+
 ## 2026-12-11 (3) · chat Code — Media jornada: bono oculto y control de días
 
 **Hecho**

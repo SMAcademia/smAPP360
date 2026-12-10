@@ -1452,6 +1452,15 @@ function limiteMedioMes(cliId) {
   const n = parseInt(c?.MEDIO_MES_DIAS, 10);
   return n > 0 ? n : 10;
 }
+// Mes de 5 semanas: 23 o más días laborables (lunes a viernes; p. ej. dic-2026, mar-2027). Se sugiere ampliar el límite a 12.
+const LIMITE_MEDIO_MES_5S = 12;
+function laborablesMes(mesKey) {
+  const [y, m] = String(mesKey).split('-').map(Number);
+  let n = 0;
+  for (let d = 1, fin = new Date(y, m, 0).getDate(); d <= fin; d++) { const w = new Date(y, m - 1, d).getDay(); if (w > 0 && w < 6) n++; }
+  return n;
+}
+function mesCincoSemanas(mesKey) { return laborablesMes(mesKey) >= 23; }
 function diasUsoMedioMes(aluId, mesKey, excluirFecha) {
   const fechas = new Set();
   for (const s of (DB.asistenciasExtra || [])) {
@@ -1913,7 +1922,13 @@ function modalCliente(c) {
       <div class="field"><label>Días máx. al mes</label>
         <input id="c-medio-dias" type="number" min="1" max="23" placeholder="10" value="${esc(c.MEDIO_MES_DIAS||'')}"></div>
       <div class="field"><label>&nbsp;</label>
-        <div style="font-size:11px;color:var(--text3);line-height:1.4">Vacío = 10. Súbelo en meses de 5 semanas. Es un aviso, no un bloqueo.</div></div>
+        <div style="font-size:11px;color:var(--text3);line-height:1.4">Vacío = 10. Es un aviso, no un bloqueo.
+          ${(() => {
+            const mk = new Date().toISOString().slice(0,7);
+            if (!mesCincoSemanas(mk) || limiteMedioMes(c.ID_CLIENTE) >= LIMITE_MEDIO_MES_5S) return '';
+            return `<div style="margin-top:4px;color:var(--amber);font-weight:600">Este mes tiene 5 semanas (${laborablesMes(mk)} días laborables): se sugiere ${LIMITE_MEDIO_MES_5S} días.
+              <button type="button" class="btn btn-sm btn-secondary" style="margin-left:4px" onclick="document.getElementById('c-medio-dias').value=${LIMITE_MEDIO_MES_5S}">Poner ${LIMITE_MEDIO_MES_5S}</button></div>`;
+          })()}</div></div>
       ${(() => {
         if (!c.ID_CLIENTE || !/^S/i.test(String(c.MEDIO_MES||''))) return '';
         const mesK = new Date().toISOString().slice(0,7), lim = limiteMedioMes(c.ID_CLIENTE);
@@ -14029,9 +14044,10 @@ function cargarListaExtra() {
         if (esActAtlantida(actObj) && esMedioMesAlu(aluDataId)) {
           const usados = diasUsoMedioMes(aluDataId, String(fecha).slice(0,7), String(fecha)).length;
           const lim    = limiteMedioMes(a.ID_CLIENTE);
+          const sug    = mesCincoSemanas(String(fecha).slice(0,7)) && lim < LIMITE_MEDIO_MES_5S;
           const col    = usados >= lim ? 'var(--red)' : usados >= lim - 1 ? 'var(--amber)' : 'var(--green)';
-          medioBadge = `<span style="margin-left:auto;font-size:11px;padding:1px 7px;border-radius:10px;font-weight:600;background:${col};color:#fff" title="Días de uso este mes (sin contar hoy)">½ mes · ${usados}/${lim}</span>`;
-          medioAttr  = ` data-medio="1" data-usados="${usados}" data-lim="${lim}"`;
+          medioBadge = `<span style="margin-left:auto;font-size:11px;padding:1px 7px;border-radius:10px;font-weight:600;background:${col};color:#fff" title="Días de uso este mes (sin contar hoy)${sug ? '. Mes de 5 semanas: se sugiere ampliar a ' + LIMITE_MEDIO_MES_5S + ' días en la ficha del cliente' : ''}">½ mes · ${usados}/${lim}${sug && usados >= lim - 1 ? ' · sug. ' + LIMITE_MEDIO_MES_5S : ''}</span>`;
+          medioAttr  = ` data-medio="1" data-usados="${usados}" data-lim="${lim}" data-sug="${sug ? 1 : 0}"`;
         }
         return `
         <label style="display:flex;align-items:center;gap:10px;padding:8px;border-radius:6px;cursor:pointer;border:1px solid ${borderColor};font-size:13px;${prevIds.includes(aluDataId)?'background:var(--g4)':''}">
@@ -14106,7 +14122,10 @@ async function guardarAsistenciaExtra() {
   // Familias de media jornada: avisar si superan el límite de días del mes (no bloquea: meses de 5 semanas)
   const excede = checks.filter(c => c.checked && c.dataset.medio === '1' && (+c.dataset.usados + 1) > +c.dataset.lim)
     .map(c => (c.closest('label')?.querySelector('span')?.textContent || '').trim() + ' (' + (+c.dataset.usados + 1) + '/' + c.dataset.lim + ')');
-  if (excede.length && !confirm('Superan los días de media jornada de este mes:\n• ' + excede.join('\n• ') + '\n\n¿Guardar igualmente? (por ejemplo, en un mes de 5 semanas)')) {
+  const haySug = checks.some(c => c.checked && c.dataset.medio === '1' && c.dataset.sug === '1' && (+c.dataset.usados + 1) > +c.dataset.lim);
+  if (excede.length && !confirm('Superan los días de media jornada de este mes:\n• ' + excede.join('\n• ')
+      + (haySug ? '\n\nEste mes tiene 5 semanas: se sugiere ampliar el límite a ' + LIMITE_MEDIO_MES_5S + ' días en la ficha del cliente.' : '')
+      + '\n\n¿Guardar igualmente?')) {
     if (btnGuardar) { btnGuardar.disabled = false; btnGuardar.textContent = 'Guardar asistencia'; }
     return;
   }
