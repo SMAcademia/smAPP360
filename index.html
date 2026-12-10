@@ -1422,6 +1422,46 @@ function _mesNorm(m) {
   }
   return s;
 }
+
+// ══════════════════════════════════════════════════════════════════════════
+//  DINERO DE PAGOS — fuente única de verdad (Dashboard, Pagos, Análisis, AMPA, Fiscal)
+//  esperado  = TOTAL_ESPERADO (o IMPORTE) · cobrado = dinero realmente recibido.
+//  Un cobro agrupado (misma ID_FACTURA) guarda el total recibido en una sola fila:
+//  las demás filas vacías cuentan 0. Si ninguna fila del grupo trae TOTAL_RECIBIDO
+//  (o es 0), se cuenta el esperado de cada fila PAGADO.
+// ══════════════════════════════════════════════════════════════════════════
+function esperadoDe(p) { return parseFloat(p.TOTAL_ESPERADO || p.IMPORTE) || 0; }
+function _recibidoDe(p) { return parseFloat(p.TOTAL_RECIBIDO) || 0; }
+function _facturasConRecibido() {
+  const set = new Set();
+  for (const p of DB.pagos) {
+    const e = String(p.ESTADO||'').toUpperCase();
+    if ((e === 'PAGADO' || e === 'PARCIAL') && p.ID_FACTURA && _recibidoDe(p) > 0) set.add(String(p.ID_FACTURA));
+  }
+  return set;
+}
+function cobradoDe(p, fs) {
+  const e = String(p.ESTADO||'').toUpperCase();
+  if (e !== 'PAGADO' && e !== 'PARCIAL') return 0;
+  if (_recibidoDe(p) > 0) return _recibidoDe(p);
+  if (e === 'PARCIAL') return 0;
+  fs = fs || _facturasConRecibido();
+  if (p.ID_FACTURA && fs.has(String(p.ID_FACTURA))) return 0;
+  return esperadoDe(p);
+}
+function pendienteDe(p) {
+  const e = String(p.ESTADO||'').toUpperCase();
+  if (e === 'PENDIENTE') return esperadoDe(p);
+  if (e === 'PARCIAL')   return Math.max(0, esperadoDe(p) - _recibidoDe(p));
+  return 0;
+}
+function sumaCobrado(filtro) {
+  const fs = _facturasConRecibido();
+  return DB.pagos.filter(p => !filtro || filtro(p)).reduce((t,p) => t + cobradoDe(p, fs), 0);
+}
+function sumaPendiente(filtro) {
+  return DB.pagos.filter(p => !filtro || filtro(p)).reduce((t,p) => t + pendienteDe(p), 0);
+}
 function esFutbol(l)       { const u=sinTildes(l); return u.includes('FUTBOL'); }
 function esExtraescolar(l) { return sinTildes(l).includes('EXTRAESCOLAR'); }
 // "Día suelto genérico": actividad cuyo nombre contiene DIA SUELTO, SUELTO, JORNAD o similar.
@@ -1603,8 +1643,8 @@ function dashboard() {
 
   const mesActual = new Date().toLocaleString('es-ES', { month:'long', year:'numeric' });
   const _mesHoyK = new Date().toISOString().slice(0,7);
-  const ingresosMes   = DB.pagos.filter(p=>_mesNorm(p.MES)===_mesHoyK&&String(p.ESTADO||'').toUpperCase()==='PAGADO').reduce((s,p)=>s+(parseFloat(p.TOTAL_RECIBIDO)||0),0);
-  const ingresosTotal = DB.pagos.filter(p=>String(p.ESTADO||'').toUpperCase()==='PAGADO').reduce((s,p)=>s+(parseFloat(p.TOTAL_RECIBIDO)||0),0);
+  const ingresosMes   = sumaCobrado(p => _mesNorm(p.MES) === _mesHoyK);
+  const ingresosTotal = sumaCobrado();
 
   render(`
     <div class="kpis">
@@ -5715,11 +5755,11 @@ function pagos(filtro) {
   } catch(e) { console.error('Error en fila pago', p, e); return `<tr><td colspan="11" style="color:var(--red);font-size:11px;padding:4px 8px">Error al renderizar pago ${esc(String(p.ID_PAGO||p.ID||''))} — ${esc(e.message)}</td></tr>`; }
   }).join('') || `<tr><td colspan="11"><div class="empty"><div class="empty-icon">💳</div><p>Sin pagos registrados</p></div></td></tr>`;
 
-  const totalEsperado  = DB.pagos.filter(p=>String(p.ESTADO||'').toUpperCase()==='PENDIENTE').reduce((s,p)=>s+(parseFloat(p.TOTAL_ESPERADO||p.IMPORTE)||0),0);
+  const totalEsperado  = sumaPendiente();
   const nPendMes       = DB.pagos.filter(p=>String(p.ESTADO||'').toUpperCase()==='PENDIENTE'&&_mesNorm(p.MES)===mesActK).length;
 
-  const totalCobr    = DB.pagos.filter(p=>String(p.ESTADO||'').toUpperCase()==='PAGADO').reduce((s,p)=>s+(parseFloat(p.TOTAL_RECIBIDO)||0),0);
-  const totalCobrMes = DB.pagos.filter(p=>String(p.ESTADO||'').toUpperCase()==='PAGADO'&&_mesNorm(p.MES)===mesActK).reduce((s,p)=>s+(parseFloat(p.TOTAL_RECIBIDO)||0),0);
+  const totalCobr    = sumaCobrado();
+  const totalCobrMes = sumaCobrado(p => _mesNorm(p.MES) === mesActK);
 
   const bannerReclamacion = reclamacionActiva && nPendMes > 0
     ? `<div style="background:#e7f7e8;border:1px solid #25D366;border-radius:6px;padding:10px 14px;margin-bottom:12px;font-size:13px">
@@ -6741,6 +6781,11 @@ async function guardarPago(id) {
   }
 
   const allRowsToSave = rowsSesiones || [row, rowPack, row2, row2Pack].filter(Boolean);
+  // Pago PAGADO sin "Total recibido": la fila principal lleva el total de toda la operación
+  // (pack/hermano) para que Dashboard, Pagos y Análisis cuenten el mismo dinero.
+  if (!rowsSesiones && String(row.ESTADO||'').toUpperCase() === 'PAGADO' && !(parseFloat(row.TOTAL_RECIBIDO) > 0)) {
+    row.TOTAL_RECIBIDO = (Math.round(allRowsToSave.reduce((t,r) => t + (parseFloat(r.TOTAL_ESPERADO)||0), 0) * 100) / 100).toFixed(2);
+  }
   const _nSaves = allRowsToSave.length;
   const saves = allRowsToSave.map((r, i) => writeToSheet('PAGOS', r, i === 0 ? id : null));
   Promise.all(saves)
@@ -8407,16 +8452,15 @@ function analisisIngresos() {
 
   // Agrupa pagos por mes
   const byMes = {};
+  const _fsAn = _facturasConRecibido();
   for (const p of DB.pagos) {
     const k = _mesNorm(p.MES);
     if (!k) continue;
     if (!byMes[k]) byMes[k] = { esperado: 0, cobrado: 0, pendiente: 0 };
-    const estado = String(p.ESTADO||'').toUpperCase();
-    const esp    = parseFloat(p.TOTAL_ESPERADO||p.IMPORTE) || 0;
-    const rec    = parseFloat(p.TOTAL_RECIBIDO||p.TOTAL_ESPERADO||p.IMPORTE) || 0;
-    if (estado === 'PAGADO')    { byMes[k].cobrado   += rec; byMes[k].esperado += esp; }
-    else if (estado === 'PENDIENTE') { byMes[k].pendiente += esp; byMes[k].esperado += esp; }
-    else                             { byMes[k].esperado  += esp; }
+    if (String(p.ESTADO||'').toUpperCase() === 'ANULADO') continue;
+    byMes[k].esperado  += esperadoDe(p);
+    byMes[k].cobrado   += cobradoDe(p, _fsAn);
+    byMes[k].pendiente += pendienteDe(p);
   }
 
   // KPIs
@@ -8465,9 +8509,10 @@ function analisisIngresos() {
   // Desglose por línea (meses actuales)
   const byLinea = {};
   for (const p of DB.pagos) {
-    if (String(p.ESTADO||'').toUpperCase() !== 'PAGADO') continue;
+    const cob = cobradoDe(p, _fsAn);
+    if (!cob) continue;
     const linea = String(p.LINEA||'Sin línea').toUpperCase() || 'SIN LÍNEA';
-    byLinea[linea] = (byLinea[linea]||0) + (parseFloat(p.TOTAL_RECIBIDO||p.IMPORTE)||0);
+    byLinea[linea] = (byLinea[linea]||0) + cob;
   }
   const lineasOrdenadas = Object.entries(byLinea).sort((a,b) => b[1]-a[1]);
   const totalLineas     = lineasOrdenadas.reduce((s,[,v]) => s+v, 0);
@@ -8682,6 +8727,7 @@ function facturas() {
   if (!isAdmin()) { render('<div class="stub"><div class="stub-icon">🔒</div><h2>Acceso restringido</h2><p>Solo administradores.</p></div>'); return; }
   topbarBtn('+ Nueva factura', () => modalFactura());
   topbarBtn('🔧 Reparar mes', () => _repararFacturasMes());
+  topbarBtn('🔍 Control de coherencia', () => modalCoherencia(), 'btn-secondary');
   topbarBtn('↓ PDF lista', () => {
     const totalF = DB.facturas.reduce((s,f)=>s+(parseFloat(f.TOTAL)||0),0);
     const cobF   = DB.facturas.filter(f=>String(f.ESTADO_AEAT||'').toUpperCase()==='COBRADA').reduce((s,f)=>s+(parseFloat(f.TOTAL)||0),0);
@@ -8991,6 +9037,65 @@ async function _enviarAvisoFactura(numFac, total, clienteNombre, esExterno, pago
   } catch(e) {
     showToast(`Factura ${numFac} creada · No se pudo enviar el aviso por email`, 'info');
   }
+}
+
+// Control de coherencia pagos ↔ facturas (solo lectura)
+function modalCoherencia() {
+  const anul = x => ['ANULADO','ANULADA'].includes(String(x.ESTADO||'').toUpperCase()) || String(x.ESTADO_AEAT||'').toUpperCase() === 'ANULADA';
+  const fs   = _facturasConRecibido();
+  const facs = DB.facturas.filter(f => !f._reservado && !anul(f));
+  const facIds = new Set(facs.map(f => String(f.ID_FACTURA)));
+  const pagosVivos = DB.pagos.filter(p => !anul(p));
+  const porFac = {};
+  pagosVivos.forEach(p => { if (p.ID_FACTURA) (porFac[String(p.ID_FACTURA)] = porFac[String(p.ID_FACTURA)] || []).push(p); });
+  const _nomAlu = id => { const a = DB.alumnos.find(x => String(x.ID_ALUMNO) === String(id)); return a ? (a.NOMBRE+' '+(a.APELLIDOS||'')).trim() : id; };
+  const lblPago = p => esc(`${p.ID_PAGO||p.ID||'?'} · ${p.ID_ALUMNO ? _nomAlu(p.ID_ALUMNO) : (p.SERVICIO||'externo')} · ${p.MES||'sin mes'} · ${fmtEur(esperadoDe(p))}`);
+
+  const descuadre = facs.map(f => {
+    const ps = porFac[String(f.ID_FACTURA)] || [];
+    if (!ps.length) return null;
+    const esp = Math.round(ps.reduce((t,p) => t + esperadoDe(p), 0) * 100) / 100;
+    const tot = parseFloat(f.TOTAL) || 0;
+    return Math.abs(esp - tot) > 0.01 ? { f, esp, tot, n: ps.length } : null;
+  }).filter(Boolean);
+  const sinPagos      = facs.filter(f => !(porFac[String(f.ID_FACTURA)] || []).length);
+  const facInexistente = pagosVivos.filter(p => p.ID_FACTURA && !facIds.has(String(p.ID_FACTURA)));
+  const pagadoSinFac  = pagosVivos.filter(p => String(p.ESTADO||'').toUpperCase() === 'PAGADO' && !p.ID_FACTURA);
+  const inferidos     = pagosVivos.filter(p => String(p.ESTADO||'').toUpperCase() === 'PAGADO' && !(_recibidoDe(p) > 0) && cobradoDe(p, fs) > 0);
+
+  const totCobrado = sumaCobrado();
+  const totFactCob = facs.reduce((t,f) => t + (parseFloat(f.TOTAL)||0), 0);
+  const seccion = (titulo, items, filaFn, ayuda) => `
+    <div style="margin-bottom:14px">
+      <div style="display:flex;align-items:center;gap:8px;font-weight:700;font-size:13px">
+        <span style="color:${items.length?'var(--amber)':'var(--green)'}">${items.length?'⚠️':'✅'}</span>${titulo}
+        <span style="font-weight:400;color:var(--text3)">(${items.length})</span>
+      </div>
+      <div style="font-size:11px;color:var(--text3);margin:2px 0 4px">${ayuda}</div>
+      ${items.length ? `<div style="font-size:12px;line-height:1.7;max-height:140px;overflow:auto;border:1px solid var(--border);border-radius:6px;padding:6px 10px">
+        ${items.slice(0,40).map(filaFn).join('<br>')}${items.length>40?`<br><em>… y ${items.length-40} más</em>`:''}</div>` : ''}
+    </div>`;
+
+  openModal('Control de coherencia · pagos ↔ facturas', `
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px">
+      <div class="card" style="padding:10px 14px"><div style="font-size:11px;color:var(--text3)">Cobrado (regla única de la app)</div><div style="font-size:18px;font-weight:700">${fmtEur(totCobrado)}</div></div>
+      <div class="card" style="padding:10px 14px"><div style="font-size:11px;color:var(--text3)">Total facturado (no anuladas)</div><div style="font-size:18px;font-weight:700">${fmtEur(totFactCob)}</div></div>
+    </div>
+    ${seccion('Facturas cuyo total no cuadra con sus pagos', descuadre,
+      d => esc(`${d.f.ID_FACTURA} · factura ${fmtEur(d.tot)} ≠ pagos ${fmtEur(d.esp)} (${d.n} pago${d.n>1?'s':''})`),
+      'El total de la factura debe ser la suma de lo esperado de los pagos vinculados. «🔧 Reparar mes» recalcula las del mes.')}
+    ${seccion('Facturas sin ningún pago vinculado', sinPagos,
+      f => esc(`${f.ID_FACTURA} · ${f.CLIENTE_NOMBRE||'—'} · ${fmtEur(f.TOTAL)}`),
+      'Pueden ser facturas manuales; si no, falta vincular el pago.')}
+    ${seccion('Pagos que apuntan a una factura que no existe', facInexistente,
+      p => `${lblPago(p)} → ${esc(p.ID_FACTURA)}`,
+      'La factura fue eliminada o el número está mal escrito.')}
+    ${seccion('Pagos PAGADOS sin factura', pagadoSinFac, lblPago,
+      'Cobrados pero sin factura emitida o vinculada.')}
+    ${seccion('Pagos PAGADOS sin «Total recibido» (se cuenta lo esperado)', inferidos, lblPago,
+      'Se suman como cobrados por su importe esperado. Conviene abrir el pago y confirmar el total recibido.')}
+    <div style="font-size:11px;color:var(--text3)">Dashboard, Pagos, Análisis, AMPA y Fiscal suman el cobrado con esta misma regla.</div>`,
+    `<button class="btn btn-secondary" onclick="closeModal()">Cerrar</button>`);
 }
 
 async function _repararFacturasMes() {
@@ -11924,7 +12029,7 @@ function fiscal() {
           && String(p.ESTADO||'').toUpperCase() === 'PAGADO'
           && (!hasBanco || esEfectivo(p));
       })
-      .reduce((s,p) => s + (parseFloat(p.TOTAL_RECIBIDO)||0), 0);
+      .reduce((s,p) => s + cobradoDe(p), 0);
     return bancoT + efectivoT;
   });
 
@@ -11948,7 +12053,7 @@ function fiscal() {
     .filter(p => {
       const f = new Date(p.FECHA_PAGO||p.FECHA_REGISTRO||'');
       return f.getFullYear() === anyo && String(p.ESTADO||'').toUpperCase() === 'PAGADO' && esEfectivo(p);
-    }).reduce((s,p) => s + (parseFloat(p.TOTAL_RECIBIDO)||0), 0);
+    }).reduce((s,p) => s + cobradoDe(p), 0);
 
   const fuenteLabel = hasBanco
     ? `<div style="font-size:11px;color:var(--text3);margin-top:6px">🏦 Banco + 💵 Efectivo · Gastos banco + manuales</div>`
@@ -13233,10 +13338,8 @@ function extraResumen() {
 
   // KPI: pagos mes actual — solo cobros del AMPA como entidad (LINEA='AMPA')
   const pagosMes = DB.pagos.filter(p => _mesNorm(p.MES) === mesActK && p.LINEA === 'AMPA');
-  const cobradoMes  = pagosMes.filter(p => String(p.ESTADO||'').toUpperCase()==='PAGADO')
-    .reduce((s,p) => s+(parseFloat(p.TOTAL_RECIBIDO)||0), 0);
-  const pendienteMes = pagosMes.filter(p => String(p.ESTADO||'').toUpperCase()==='PENDIENTE')
-    .reduce((s,p) => s+(parseFloat(p.TOTAL_ESPERADO||p.IMPORTE)||0), 0);
+  const cobradoMes  = pagosMes.reduce((s,p) => s + cobradoDe(p), 0);
+  const pendienteMes = pagosMes.reduce((s,p) => s + pendienteDe(p), 0);
   const totalDonutVal = cobradoMes + pendienteMes || 1;
   const pctCobrado = cobradoMes / totalDonutVal;
 
@@ -16916,7 +17019,7 @@ function portalFamilia() {
     if (p.ID_FACTURA && _facAnuladasIds.has(String(p.ID_FACTURA))) return false;
     return true;
   });
-  const pendiente  = cliPagos.filter(p=>String(p.ESTADO||'').toUpperCase()==='PENDIENTE').reduce((s,p)=>s+(parseFloat(p.TOTAL_ESPERADO||p.IMPORTE)||0),0);
+  const pendiente  = cliPagos.reduce((s,p)=>s+pendienteDe(p),0);
 
   render(`
     <div style="max-width:520px;margin:0 auto">

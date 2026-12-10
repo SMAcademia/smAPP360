@@ -19,6 +19,21 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 
 ---
 
+## 2026-12-11 · chat Code — Dashboard, Pagos y Análisis unificados
+
+**Hecho**
+- Una sola regla para el dinero de PAGOS (`esperadoDe`, `cobradoDe`, `pendienteDe`, `sumaCobrado`, `sumaPendiente` en `index.html`), usada por Dashboard, Pagos, Análisis (por mes y por línea), AMPA, Fiscal y la ficha de familia.
+- Regla de cobrado: PAGADO o PARCIAL con `TOTAL_RECIBIDO` > 0 cuenta ese valor. Si es PAGADO y está vacío (o es 0): si otra fila de la misma `ID_FACTURA` trae el total recibido, esta cuenta 0 (cobro agrupado); si no, cuenta el esperado. Es la regla propuesta por el chat WordPress, con PARCIAL incluido (cuenta lo recibido; el resto va a pendiente).
+- Análisis: el desglose por línea ya no usa IMPORTE (ignoraba descuentos) y los ANULADOS no cuentan como esperado.
+- Al guardar un pago PAGADO sin «Total recibido», la fila principal lleva el total de la operación (pack/hermano incluidos).
+- Nuevo botón «🔍 Control de coherencia» en Facturas: facturas que no cuadran con sus pagos, facturas sin pagos, pagos con factura inexistente, PAGADOS sin factura y PAGADOS sin total recibido.
+
+**Para el chat WordPress**
+- [x] Propuesta `cobradoDe(pago)` implementada (ver arriba).
+- Decisión de Samy pendiente: confirmar con datos reales que las cifras reflejan el dinero cobrado.
+
+---
+
 ## 2026-12-10 (noche, 2) · chat Code
 
 **Hecho**
@@ -46,7 +61,7 @@ Samy ve **Cobrado diciembre: 1.343,00 € en Dashboard y 1.479,30 € en Anális
 - Pagos sueltos con TOTAL_RECIBIDO olvidado (p. ej. la mensualidad AMPA de noviembre, 1.100 €, y varios de septiembre/octubre). Aquí Dashboard cuenta de menos y Análisis acierta.
 
 **Propuesta**
-- [ ] Una única función `cobradoDe(pago)` usada por Dashboard, Pagos, Análisis y resumen AMPA. Regla sugerida: agrupar por `ID_FACTURA`; si algún pago del grupo trae TOTAL_RECIBIDO, el cobrado del grupo es la suma de esos valores; si ninguno lo trae, usar TOTAL_ESPERADO. Así no se duplican los agrupados y no se pierden los sueltos. Desglose por línea con la misma función (hoy usa IMPORTE, que ignora descuentos).
+- [x] Una única función `cobradoDe(pago)` usada por Dashboard, Pagos, Análisis y resumen AMPA. Regla sugerida: agrupar por `ID_FACTURA`; si algún pago del grupo trae TOTAL_RECIBIDO, el cobrado del grupo es la suma de esos valores; si ninguno lo trae, usar TOTAL_ESPERADO. Así no se duplican los agrupados y no se pierden los sueltos. Desglose por línea con la misma función (hoy usa IMPORTE, que ignora descuentos).
 - [ ] Opcional: al registrar un pago PAGADO, rellenar siempre TOTAL_RECIBIDO.
 - Decisión de Samy pendiente: confirmar que la regla anterior refleja el dinero realmente cobrado.
 
