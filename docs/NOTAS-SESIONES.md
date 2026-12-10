@@ -25,7 +25,7 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 - Plugin unificado: queda una sola copia, v1.3.0 (carpeta `smacademiainscripciones`), activa. La v1.1.0 (carpeta `sm-academia-inscripciones`, URL antigua) se desactivó y se eliminó.
 - `SM_GAS_URL` del plugin activo = URL única de la implementación RPAbr; envía la acción `NUEVA_PREINSCRIPCION`.
 - Atlántida: la página pasó a `inscripcion-ceip-atlantida` y el plugin seguía con el slug antiguo; se añadió el nuevo en `sm_gas_paginas()` (el antiguo se mantiene).
-- Pruebas end-to-end desde formularios reales: Escaleritas → PREINSC-001 y PREINSC-003, Atlántida → PREINSC-002 (centro ATLÁNTIDA). Las tres son de prueba y hay que borrarlas.
+- Pruebas end-to-end desde formularios reales: Escaleritas → PREINSC-001 y PREINSC-003, Atlántida → PREINSC-002 (centro ATLÁNTIDA). Las tres eran de prueba y ya están borradas de la hoja.
 
 **Observaciones para el chat de Code** (no se ha tocado nada del GAS)
 - [x] **HTTP 400 en la respuesta del GAS — resuelto en el plugin (WordPress), el GAS no hacía nada mal.** La implementación responde con un 302 a una URL que solo admite GET; el plugin volvía a enviar el POST ahí y recibía un 400, aunque la fila ya se había guardado. Ahora `sm_gas_enviar()` envía el POST una vez (`redirection => 0`) y lee la respuesta con un GET a la cabecera `Location`. Probado con la respuesta de Jetpack 7402: fila PREINSC-003 y sin correo de aviso. Los avisos vuelven a distinguir `OK`, `DUPLICADO` y error real. Nada que hacer en Code.
@@ -34,5 +34,6 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 - [ ] **Copia obsoleta del plugin en el repo.** `sm-academia-inscripciones.php` (v1.2.0, acción `NUEVA_INSCRIPCION`) no es el que corre en la web (v1.3.0). Marcarlo como obsoleto o eliminarlo para que nadie lo suba por error.
 
 **Pendiente en WordPress**
-- [ ] Borrar respuestas de prueba en Jetpack (7399, 7400, 7401, 7402) y las filas PREINSC-001/002/003 de la hoja.
+- [x] Filas de prueba PREINSC-001/002/003 borradas de la hoja PREINSCRIPCIONES (10/12, a petición de Samy; la siguiente inscripción real será PREINSC-001).
+- [ ] Borrar respuestas de prueba en Jetpack (7399, 7400, 7401, 7402).
 - [ ] Decidir qué hacer con la inscripción real del 23/11 (Campus Navidad Cuevas Torres) que no llegó a la hoja.
