@@ -19,6 +19,14 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 
 ---
 
+## 2026-12-11 (5) · chat Code — Altas y bajas para el AMPA de CEIP Escaleritas
+
+**Hecho**
+- Nueva página «Altas y bajas» (menú SM Extraescolares) con las fechas de alta y baja de cada inscripción en las actividades del centro, por mes, con alumno, curso, familia, estado y descarga CSV. Marca las altas (▲) y bajas (▼) del mes y incluye a quienes se dieron de baja dentro del mes, para que el AMPA cruce los pagos que recibe.
+- Visible para ADMIN/COORDINADOR y para el AMPA de **Escaleritas** (solo su centro). El AMPA de Atlántida no la ve (no recibe pago de actividades) y los monitores tampoco. No incluye recogidas, bonos ni días sueltos.
+
+---
+
 ## 2026-12-11 (4) · chat Code — Sugerencia de límite en meses de 5 semanas
 
 **Hecho**
