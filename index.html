@@ -1430,6 +1430,20 @@ function _mesNorm(m) {
 //  las demás filas vacías cuentan 0. Si ninguna fila del grupo trae TOTAL_RECIBIDO
 //  (o es 0), se cuenta el esperado de cada fila PAGADO.
 // ══════════════════════════════════════════════════════════════════════════
+// ── Familias de CEIP Atlántida que acuden dos semanas al mes (10 días) ──
+// Pagan la mitad de cada servicio de Atlántida, sin pack, sin dto. hermanos y sin bono.
+// Se marcan en CLIENTES.MEDIO_MES = 'SÍ'.
+function esActAtlantida(act) { return sinTildes(act?.CENTRO||'').toUpperCase().includes('ATLANTIDA'); }
+function esMedioMesCli(cliId) {
+  const c = DB.clientes.find(x => String(x.ID_CLIENTE) === String(cliId));
+  return /^S/i.test(String(c?.MEDIO_MES||'').trim());
+}
+function esMedioMesAlu(aluId) {
+  const a = DB.alumnos.find(x => String(x.ID_ALUMNO) === String(aluId));
+  return !!a && esMedioMesCli(a.ID_CLIENTE);
+}
+function precioMedioMes(ins, act) { return Math.round((parseFloat(ins.PRECIO_ACORDADO || act?.PRECIO || 0) || 0) * 50) / 100; }
+
 function esperadoDe(p) { return parseFloat(p.TOTAL_ESPERADO || p.IMPORTE) || 0; }
 function _recibidoDe(p) { return parseFloat(p.TOTAL_RECIBIDO) || 0; }
 function _facturasConRecibido() {
@@ -1837,6 +1851,11 @@ function modalCliente(c) {
           <option value="SÍ" ${String(c.ACTIVO||'SÍ').toUpperCase().startsWith('S')?'selected':''}>Activo</option>
           <option value="NO" ${String(c.ACTIVO||'').toUpperCase()==='NO'?'selected':''}>Inactivo</option>
         </select></div>
+      <div class="field span2"><label>Dos semanas al mes (CEIP Atlántida)</label>
+        <select id="c-medio">
+          <option value="" ${!/^S/i.test(String(c.MEDIO_MES||''))?'selected':''}>No — paga el mes completo</option>
+          <option value="SÍ" ${/^S/i.test(String(c.MEDIO_MES||''))?'selected':''}>Sí — paga la mitad (10 días), sin bono ni dto. hermanos</option>
+        </select></div>
       <div class="field span2"><label>Dirección</label>
         <input id="c-dir" class="upper" value="${esc(c.DIRECCIÓN||'')}"></div>
       <div class="field"><label>CP</label><input id="c-cp" value="${esc(c.CP||'')}"></div>
@@ -1867,6 +1886,7 @@ function guardarCliente(id) {
     'TELÉFONO': document.getElementById('c-telefono').value.trim(),
     IBAN:       document.getElementById('c-iban').value.trim(),
     ACTIVO:     document.getElementById('c-activo').value,
+    MEDIO_MES:  document.getElementById('c-medio')?.value || '',
     'DIRECCIÓN':document.getElementById('c-dir').value.trim(),
     CP:         document.getElementById('c-cp').value.trim(),
     'POBLACIÓN':document.getElementById('c-pob').value.trim(),
@@ -4056,6 +4076,10 @@ function _atlInscInfo(aluId) {
     .filter(Boolean)
     .filter(x => !esBonoUsos(x.act.NOMBRE||''));
   if (!ins.length) return null;
+  if (esMedioMesAlu(aluId)) {
+    return { esPack: false, lines: ins.filter(x => !_COM_SVC_RE.test(x.act.NOMBRE||''))
+      .map(({ins:i,act}) => ({ nombre: act.NOMBRE + ' (½ mes)', precio: precioMedioMes(i, act) })) };
+  }
   const pack = _atlPack(ins);
   if (pack) return { esPack: true, nombre: pack.nombre, precio: pack.precio };
   // Sin pack: precios individuales (servicios como Recogida Temprana los gestiona _comTieneMadrugadora)
@@ -4642,7 +4666,10 @@ function _comImporte(cliId, aluIds, inscsRel) {
     let sub = 0; const cpts = []; let esPack = false;
 
     // — Atlántida: intentar pack; si no, sumar precios individuales
-    if (atlIns.length) {
+    if (atlIns.length && esMedioMesCli(cliId)) {
+      for (const {ins,act} of atlIns) { sub += precioMedioMes(ins, act); cpts.push(act.NOMBRE + ' (½ mes)'); }
+      esPack = true; // sin dto. hermanos
+    } else if (atlIns.length) {
       const pack = _atlPack(atlIns);
       if (pack) {
         sub += pack.precio;
@@ -4767,7 +4794,7 @@ function _comMsgWA(f) {
           // CEIP ATLÁNTIDA sin pack: precio real por actividad
           alguienAtl = true;
           atlInfo.lines.forEach(line => {
-            const esHerm = aluIdx > 0;
+            const esHerm = aluIdx > 0 && !esMedioMesAlu(alu.ID_ALUMNO);
             const precio = esHerm ? +(line.precio * 0.9).toFixed(2) : line.precio;
             const nota   = (esHerm && precio !== line.precio) ? ` _(dto. 10% hermano/a, antes ${line.precio}€)_` : '';
             bloques += `   💰 ${esc(line.nombre)}: *${precio}€/mes*${nota}\n`;
@@ -4775,8 +4802,8 @@ function _comMsgWA(f) {
           });
           // Recogida Temprana: SM Academia (igual que siempre)
           const tieneMad = _comTieneMadrugadora(alu.ID_ALUMNO);
-          const madBase  = tieneMad ? 27 : 0;
-          const esHerm   = aluIdx > 0 && madBase > 0;
+          const madBase  = tieneMad ? (esMedioMesAlu(alu.ID_ALUMNO) ? 13.5 : 27) : 0;
+          const esHerm   = aluIdx > 0 && madBase > 0 && !esMedioMesAlu(alu.ID_ALUMNO);
           const cuotaMad = esHerm ? +(madBase * 0.9).toFixed(2) : madBase;
           totalMad += cuotaMad;
           if (tieneMad) alguienMad = true;
@@ -4946,15 +4973,15 @@ function _comMsgEmail(f) {
         } else if (atlInfo) {
           alguienAtl = true;
           atlInfo.lines.forEach(line => {
-            const esHerm = aluIdx > 0;
+            const esHerm = aluIdx > 0 && !esMedioMesAlu(alu.ID_ALUMNO);
             const precio = esHerm ? +(line.precio * 0.9).toFixed(2) : line.precio;
             const nota   = (esHerm && precio !== line.precio) ? ` (dto. 10% hermano/a, antes ${line.precio}€)` : '';
             bloques += `  ${line.nombre}: ${precio}€/mes${nota}\n`;
             totalAmpa += precio; alguienAmpa = true;
           });
           const tieneMad = _comTieneMadrugadora(alu.ID_ALUMNO);
-          const madBase  = tieneMad ? 27 : 0;
-          const esHerm   = aluIdx > 0 && madBase > 0;
+          const madBase  = tieneMad ? (esMedioMesAlu(alu.ID_ALUMNO) ? 13.5 : 27) : 0;
+          const esHerm   = aluIdx > 0 && madBase > 0 && !esMedioMesAlu(alu.ID_ALUMNO);
           const cuotaMad = esHerm ? +(madBase * 0.9).toFixed(2) : madBase;
           totalMad += cuotaMad;
           if (tieneMad) alguienMad = true;
@@ -5314,6 +5341,17 @@ function _gmPreview() {
       const aluIns = data.inscs.filter(i=>String(i.ID_ALUMNO)===aluId)
         .map(i=>({ ins:i, act: DB.actividades.find(a=>String(a.ID)===String(i.ID_ACTIVIDAD)) }))
         .filter(x=>x.act);
+      // Familia de media jornada en Atlántida: mitad de cada servicio, sin bono, pack ni dto. hermanos
+      if (esMedioMesCli(cliId)) {
+        const sinBono = aluIns.filter(x => !(esActAtlantida(x.act) && (String(x.act?.ES_PACK||'').toUpperCase().startsWith('S') || esBonoUsos(x.act?.NOMBRE||'', x.ins))));
+        let raw = 0, post = 0;
+        for (const {ins,act} of sinBono) {
+          const p = parseFloat(ins.PRECIO_ACORDADO||act.PRECIO||0) || 0;
+          raw += p;
+          post += esActAtlantida(act) ? p/2 : p*(1 - (parseFloat(ins.DESCUENTO||0)||0)/100);
+        }
+        return { aluId, billable: sinBono, hasBono: true, raw, post, medio: true };
+      }
       const _esPack = x => String(x.act?.ES_PACK||'').toUpperCase().startsWith('S') || /bono/i.test(sinTildes(x.act?.NOMBRE||''));
       const bonoX  = aluIns.find(_esPack);
 
@@ -5345,7 +5383,7 @@ function _gmPreview() {
     });
     perAlu.sort((a,b)=>b.post-a.post);
     const anyHasBono = perAlu.some(x=>x.hasBono);
-    perAlu.forEach(({aluId,billable,hasBono,raw,post},idx) => {
+    perAlu.forEach(({aluId,billable,hasBono,raw,post,medio},idx) => {
       if (aluConPago.has(aluId)) return; // ya tiene pago este mes
       const hermPct  = (!anyHasBono && idx > 0) ? 0.10 : 0;
       const final    = post*(1-hermPct);
@@ -5353,7 +5391,7 @@ function _gmPreview() {
       const descEur  = raw-final;
       const subvIds  = new Set((DB.actividades||[]).filter(a=>String(a.SUBVENCIONADA||'').toUpperCase().startsWith('S')).map(a=>String(a.ID||'')));
       const visActs  = billable.filter(x => !subvIds.has(String(x.act.ID||'')));
-      const servicios= (visActs.length ? visActs : billable).map(x=>fmtActNombre(x.act)).join(' + ');
+      const servicios= (visActs.length ? visActs : billable).map(x=>fmtActNombre(x.act)).join(' + ') + (medio ? ' · ½ mes' : '');
       const insId    = billable[0]?.ins?.ID_INSCRIPCION||billable[0]?.ins?.ID||'';
       const linea    = billable[0]?.act?.LINEA||'';
       const alu      = DB.alumnos.find(a=>String(a.ID_ALUMNO)===aluId);
@@ -5494,19 +5532,20 @@ function _opcionesInscPago(aluId, selId, forceId, excludeId) {
     const act    = DB.actividades.find(a => String(a.ID) === String(i.ID_ACTIVIDAD));
     const nom    = act ? fmtActNombre(act) : (i.ID_ACTIVIDAD||'Actividad');
     const grp    = i.GRUPO ? ' Gr.'+i.GRUPO : '';
+    const medio  = esActAtlantida(act) && esMedioMesAlu(i.ID_ALUMNO);
     const bruto  = parseFloat(i.PRECIO_ACORDADO||0);
-    const dto    = parseFloat(i.DESCUENTO||0);
-    const descEur= Math.round(bruto * dto/100 * 100)/100;
+    const dto    = medio ? 0 : parseFloat(i.DESCUENTO||0);
+    const descEur= medio ? Math.round(bruto * 50)/100 : Math.round(bruto * dto/100 * 100)/100;
     const neto   = Math.round((bruto - descEur) * 100)/100;
     const sel    = String(selId) === String(i.ID_INSCRIPCION) ? 'selected' : '';
     return `<option value="${esc(i.ID_INSCRIPCION)}" ${sel}
       data-linea="${esc(i.LINEA||'')}"
-      data-servicio="${esc(nom+grp)}"
+      data-servicio="${esc(nom+grp+(medio?' · ½ mes':''))}"
       data-importe="${bruto.toFixed(2)}"
       data-desc="${descEur.toFixed(2)}"
       data-neto="${neto.toFixed(2)}"
       data-cliente="${esc(i.ID_CLIENTE||'')}"
-    >${esc(nom+grp)} — ${fmtEur(neto)}${dto?` (${dto}% dto.)`:''}${i.TIPO_PRECIO==='PAGO_ÚNICO'?' · pago único':''}</option>`;
+    >${esc(nom+grp)} — ${fmtEur(neto)}${medio?' (½ mes)':(dto?` (${dto}% dto.)`:'')}${i.TIPO_PRECIO==='PAGO_ÚNICO'?' · pago único':''}</option>`;
   }
 
   const todas = DB.inscripciones.filter(i =>
@@ -5522,7 +5561,7 @@ function _opcionesInscPago(aluId, selId, forceId, excludeId) {
     String(i.ID_ALUMNO) === String(aluId) && String(i.ESTADO||'').toUpperCase() === 'ACTIVA'
   );
   const recActivas = _todasAct.filter(i => { const a=_actOf(i); return a && /recogida/i.test(sinTildes(a.NOMBRE||'')); });
-  const _hasVP = recActivas.some(i=>/temprana/i.test(sinTildes(_actOf(i)?.NOMBRE||''))) &&
+  const _hasVP = !esMedioMesAlu(aluId) && recActivas.some(i=>/temprana/i.test(sinTildes(_actOf(i)?.NOMBRE||''))) &&
                  recActivas.some(i=>/tard/i.test(sinTildes(_actOf(i)?.NOMBRE||'')));
   const packRecIds = _hasVP ? new Set(recActivas.map(i=>String(i.ID_INSCRIPCION))) : new Set();
 
@@ -8487,7 +8526,14 @@ function analisisIngresos() {
     const esBono = x => esBonoUsos(x.act?.NOMBRE||'', x.i);
     const esMensual = x => String(x.i.TIPO_PRECIO||x.i.TIPO_PAGO||'MENSUALIDAD').toUpperCase().includes('MENSUAL');
     let total = 0, n = 0;
-    for (const items of Object.values(porAlu)) {
+    for (const items0 of Object.values(porAlu)) {
+      let items = items0;
+      if (esMedioMesAlu(items[0].i.ID_ALUMNO)) {
+        const atl = items.filter(x => esActAtlantida(x.act) && !esBono(x));
+        atl.forEach(x => { total += precioMedioMes(x.i, x.act); n++; });
+        items = items.filter(x => !atl.includes(x));
+        if (!items.length) continue;
+      }
       const bonos = items.filter(esBono);
       const rec   = items.filter(x => x.nom.includes('RECOGIDA'));
       const hasTemp = rec.some(x => x.nom.includes('TEMPRANA'));
