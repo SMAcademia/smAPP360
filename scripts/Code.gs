@@ -345,6 +345,24 @@ function _horaDesdeCelda_(date, shown) {
   return Utilities.formatDate(date, Session.getScriptTimeZone(), 'HH:mm');
 }
 
+// Añade una fila escribiendo con setValues sobre celdas ya formateadas como texto.
+// appendRow interpreta "+34 600…" como fórmula (#ERROR!) aunque la celda sea de texto.
+function _appendFilaTexto_(sheet, headers, newRow) {
+  var rowNum = sheet.getLastRow() + 1;
+  var range  = sheet.getRange(rowNum, 1, 1, headers.length);
+  var fmts   = range.getNumberFormats()[0];
+  var vals   = newRow.slice();
+  headers.forEach(function(h, i) {
+    if (_isTextCol_(h)) {
+      fmts[i] = '@';
+      if (vals[i] !== '' && vals[i] !== null && vals[i] !== undefined) vals[i] = String(vals[i]);
+    }
+  });
+  range.setNumberFormats([fmts]);
+  range.setValues([vals]);
+  return rowNum;
+}
+
 function _isTextCol_(h) {
   return h.indexOf('HORA') !== -1
     || h === 'ALUMNOS_PRESENTES'
@@ -402,13 +420,7 @@ function appendRow(sheetName, rowObj) {
 
     // Forzar formato texto ANTES de escribir (teléfonos "+34…", NIFs, IBANs
     // empiezan por "+" y Sheets los interpreta como fórmula si no hay formato previo)
-    var newRowNum = sheet.getLastRow() + 1;
-    headers.forEach(function(h, i) {
-      if (_isTextCol_(h)) {
-        sheet.getRange(newRowNum, i + 1).setNumberFormat('@');
-      }
-    });
-    sheet.appendRow(newRow);
+    _appendFilaTexto_(sheet, headers, newRow);
 
     return { ok: true, id: rowObj[idCol] || '' };
 
@@ -731,11 +743,7 @@ function nuevaPreinscripcion(data) {
     return rowObj[h] !== undefined ? rowObj[h] : '';
   });
   // Teléfono, NIF, IBAN… como texto: "+34 600…" se interpretaba como fórmula (#ERROR!)
-  var newRowNum = sheet.getLastRow() + 1;
-  headers.forEach(function(h, i) {
-    if (_isTextCol_(h)) sheet.getRange(newRowNum, i + 1).setNumberFormat('@');
-  });
-  sheet.appendRow(newRow);
+  _appendFilaTexto_(sheet, headers, newRow);
 
   return { ok: true, id: id };
 }

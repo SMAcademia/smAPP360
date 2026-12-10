@@ -19,6 +19,19 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 
 ---
 
+## 2026-12-10 (noche, 2) · chat Code
+
+**Hecho**
+- **Teléfono con `+34 …` (fallo confirmado):** `appendRow` interpreta el valor como fórmula aunque la celda tenga formato de texto. Ahora `nuevaPreinscripcion` y el alta genérica (`appendRow` de `Code.gs`) escriben con `setValues` sobre celdas ya formateadas como texto (`_appendFilaTexto_`). Cubre TELEFONO*, NIF*, IBAN*, DNI*, CIF*, HORA* y ID_MONITOR.
+
+**Pendiente (Samy)**
+- [ ] Redesplegar el Apps Script (Nueva versión) y repetir la prueba del formulario de campus con `+34 600 000 000`. Si sigue fallando, avisar con la fila de la hoja y lo revisamos.
+
+**Para el chat WordPress**
+- [ ] Repetir la prueba del teléfono cuando Samy confirme el despliegue.
+
+---
+
 ## 2026-12-10 (mediodía) · chat WordPress — Dashboard vs Análisis no cuadran (para Code)
 
 Samy ve **Cobrado diciembre: 1.343,00 € en Dashboard y 1.479,30 € en Análisis**, y un total cobrado de 7.031,38 € (Dashboard) frente a ≈8.490 € (suma del desglose por línea de Análisis). No se ha tocado nada del código ni de la hoja; solo lectura.
@@ -42,7 +55,7 @@ Samy ve **Cobrado diciembre: 1.343,00 € en Dashboard y 1.479,30 € en Anális
 ## 2026-12-10 (mediodía) · chat WordPress
 
 **Pruebas del Apps Script nuevo (formulario de campus de Escaleritas)**
-- [ ] **Teléfono: FALLA.** Con `+34 600 000 000` (con espacios) la celda TELEFONO_TUTOR1 queda como `#ERROR!`: Sheets lo interpreta como fórmula. Con `600000000` queda bien. El plugin envía el texto tal cual; el formato de texto `@` no está evitando el error en el alta (o el despliegue no lo aplica). Para el chat de Code: revisar `nuevaPreinscripcion` (p. ej. escribir con `setNumberFormat('@')` ANTES del `setValues`, o anteponer apóstrofo al valor).
+- [x] **Teléfono: FALLA.** (corregido en Code, ver entrada «noche, 2»; falta redesplegar y reprobar) Con `+34 600 000 000` (con espacios) la celda TELEFONO_TUTOR1 queda como `#ERROR!`: Sheets lo interpreta como fórmula. Con `600000000` queda bien. El plugin envía el texto tal cual; el formato de texto `@` no está evitando el error en el alta (o el despliegue no lo aplica). Para el chat de Code: revisar `nuevaPreinscripcion` (p. ej. escribir con `setNumberFormat('@')` ANTES del `setValues`, o anteponer apóstrofo al valor).
 - [x] Deduplicación: el mismo alumno + email + actividad enviado dos veces no crea fila nueva (DUPLICADO).
 - [x] Mismo alumno con otra actividad (Semana 1 en vez de Campus completo): entra como fila nueva.
 - [ ] Columna de actividades en la app: no comprobada desde WordPress (sin acceso a la app); pendiente de ver por Samy.
