@@ -19,6 +19,17 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 
 ---
 
+## 2026-12-10 (noche) · chat WordPress
+
+**Hecho**
+- Ruido en OBSERVACIONES corregido en el plugin (v1.4.0): Jetpack manda cada campo dos veces y ahora se queda una sola copia; socio AMPA y observaciones se reservan antes de montar NOTAS. Verificado con una prueba de Escaleritas con Observaciones vacía: OBSERVACIONES llega vacía y el resto de columnas bien. Fila de prueba borrada de la hoja.
+- Queda sin efecto el aviso anterior para Code sobre el resumen en OBSERVACIONES.
+
+**Pendiente en WordPress**
+- [ ] Borrar a mano las respuestas de prueba de Jetpack (7399–7404, 7406, 7409, 7412, 7413, 7414).
+
+---
+
 ## 2026-12-10 (tarde) · chat WordPress
 
 **Hecho**
@@ -29,7 +40,7 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 - Pruebas end-to-end en ambos campus; las filas de prueba están borradas de la hoja.
 
 **Para el chat de Code**
-- [ ] Cuando OBSERVACIONES llega vacía, el plugin rellena OBSERVACIONES con un resumen de todos los campos del formulario (incluye datos personales duplicados). Si la columna se usa para algo, conviene saberlo; lo revisamos en el plugin si estorba.
+- [x] (resuelto en plugin, ver entrada de la noche) Cuando OBSERVACIONES llega vacía, el plugin rellena OBSERVACIONES con un resumen de todos los campos del formulario (incluye datos personales duplicados). Si la columna se usa para algo, conviene saberlo; lo revisamos en el plugin si estorba.
 - [ ] ACTIVIDADES ahora puede traer varias opciones separadas por coma (modalidad + recogidas). Revisar si la app las interpreta.
 - [ ] Sigue pendiente lo de la sesión de la mañana (teléfono como texto, deduplicación solo por nombre de pila + email, copia obsoleta v1.2.0 en la raíz).
 
