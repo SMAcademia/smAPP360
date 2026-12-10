@@ -19,6 +19,26 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 
 ---
 
+## 2026-12-10 (tarde) · chat WordPress
+
+**Hecho**
+- Campus de Navidad (Escaleritas y Cuevas Torres): ya llegan a PREINSCRIPCIONES con el centro correcto. La inscripción real del 23/11 no llegó porque entonces seguía activa la copia antigua del plugin.
+- Los dos formularios de campus se rehicieron con el formato actual de Jetpack (los desplegables no se mostraban y se perdían modalidad/socio/recogida). Ahora piden las mismas etiquetas que el resto: nombre y apellidos del alumno, fecha de nacimiento, curso, enfermedades/alergias, observaciones, tutor 1 (nombre, apellidos, relación, NIF, teléfono, email) y consentimientos (datos, salud, imagen).
+- Modalidad y recogidas van en una casilla múltiple «Actividades de interés»: la columna ACTIVIDADES queda como `Campus Navidad — Semana 1 (4 días), Acogida temprana …`.
+- Plugin v1.4.0: respaldo automático. Cualquier página nueva con slug `inscripcion-*`, `preinscripcion-*` o `campus-*` se envía sola (centro, línea y actividad deducidos del slug). `sm_gas_paginas_fijas()` sigue mandando para los slugs ya definidos. No hace falta tocar el plugin para una actividad nueva.
+- Pruebas end-to-end en ambos campus; las filas de prueba están borradas de la hoja.
+
+**Para el chat de Code**
+- [ ] Cuando OBSERVACIONES llega vacía, el plugin rellena OBSERVACIONES con un resumen de todos los campos del formulario (incluye datos personales duplicados). Si la columna se usa para algo, conviene saberlo; lo revisamos en el plugin si estorba.
+- [ ] ACTIVIDADES ahora puede traer varias opciones separadas por coma (modalidad + recogidas). Revisar si la app las interpreta.
+- [ ] Sigue pendiente lo de la sesión de la mañana (teléfono como texto, deduplicación solo por nombre de pila + email, copia obsoleta v1.2.0 en la raíz).
+
+**Pendiente en WordPress**
+- [ ] Borrar a mano las respuestas de prueba de Jetpack (7399–7404, 7406, 7409, 7412, 7413).
+- [ ] Decidir qué hacer con la inscripción real del 23/11 (Campus Navidad Cuevas Torres) que no llegó a la hoja.
+
+---
+
 ## 2026-12-10 · chat WordPress
 
 **Hecho**
