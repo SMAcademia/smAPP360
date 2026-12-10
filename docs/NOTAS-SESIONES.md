@@ -19,6 +19,17 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 
 ---
 
+## 2026-12-10 (mediodía) · chat WordPress
+
+**Pruebas del Apps Script nuevo (formulario de campus de Escaleritas)**
+- [ ] **Teléfono: FALLA.** Con `+34 600 000 000` (con espacios) la celda TELEFONO_TUTOR1 queda como `#ERROR!`: Sheets lo interpreta como fórmula. Con `600000000` queda bien. El plugin envía el texto tal cual; el formato de texto `@` no está evitando el error en el alta (o el despliegue no lo aplica). Para el chat de Code: revisar `nuevaPreinscripcion` (p. ej. escribir con `setNumberFormat('@')` ANTES del `setValues`, o anteponer apóstrofo al valor).
+- [x] Deduplicación: el mismo alumno + email + actividad enviado dos veces no crea fila nueva (DUPLICADO).
+- [x] Mismo alumno con otra actividad (Semana 1 en vez de Campus completo): entra como fila nueva.
+- [ ] Columna de actividades en la app: no comprobada desde WordPress (sin acceso a la app); pendiente de ver por Samy.
+- Filas de prueba borradas de la hoja. Respuestas de prueba de Jetpack nuevas: 7415, 7416, 7417.
+
+---
+
 ## 2026-12-10 (noche) · chat Code
 
 **Hecho**
