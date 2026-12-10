@@ -33,7 +33,7 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 - [ ] Nada obligatorio. El contrato del `doPost` no cambia (`NUEVA_PREINSCRIPCION` / `NUEVA_INSCRIPCION`). La dedup ahora es más permisiva: un mismo alumno con distinta actividad o centro ya no cuenta como `DUPLICADO`.
 
 **Pendiente (Samy)**
-- [ ] Redesplegar el Apps Script (Implementar → Administrar implementaciones → lápiz → Nueva versión) para que apliquen la dedup nueva, el texto en teléfonos y NIF, y los cambios de horas ya subidos.
+- [x] Redesplegar el Apps Script (Implementar → Administrar implementaciones → lápiz → Nueva versión) para que apliquen la dedup nueva, el texto en teléfonos y NIF, y los cambios de horas ya subidos. (hecho por Samy el 10/12; falta probar con una preinscripción real)
 
 ---
 
