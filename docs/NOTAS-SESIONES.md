@@ -19,6 +19,26 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 
 ---
 
+## 2026-12-10 (mediodía) · chat WordPress — Dashboard vs Análisis no cuadran (para Code)
+
+Samy ve **Cobrado diciembre: 1.343,00 € en Dashboard y 1.479,30 € en Análisis**, y un total cobrado de 7.031,38 € (Dashboard) frente a ≈8.490 € (suma del desglose por línea de Análisis). No se ha tocado nada del código ni de la hoja; solo lectura.
+
+**Causa (index.html)**
+- Dashboard (~l.1606) y Pagos (~l.5721) suman `TOTAL_RECIBIDO` de los pagos PAGADO; si está vacío cuenta 0.
+- Análisis (~l.8416) suma `TOTAL_RECIBIDO || TOTAL_ESPERADO || IMPORTE`, y el desglose por línea (~l.8470) `TOTAL_RECIBIDO || IMPORTE`. Con el campo vacío, Análisis cuenta el importe esperado.
+- Diferencia de diciembre = 136,30 € = suma de TOTAL_ESPERADO de 6 pagos PAGADO con TOTAL_RECIBIDO vacío (ids 147, 153, 158, 161, 162, 169). Cuadra exacto.
+
+**Por qué ninguna de las dos reglas es del todo correcta (datos de PAGOS)**
+- Pagos agrupados: una transferencia cubre varias filas y el total está solo en la primera (p. ej. SM-144: una fila con 77 y dos filas vacías; SM-151: 51,30 en una fila y vacía la otra). Aquí Análisis cuenta de más (duplica) y Dashboard acierta.
+- Pagos sueltos con TOTAL_RECIBIDO olvidado (p. ej. la mensualidad AMPA de noviembre, 1.100 €, y varios de septiembre/octubre). Aquí Dashboard cuenta de menos y Análisis acierta.
+
+**Propuesta**
+- [ ] Una única función `cobradoDe(pago)` usada por Dashboard, Pagos, Análisis y resumen AMPA. Regla sugerida: agrupar por `ID_FACTURA`; si algún pago del grupo trae TOTAL_RECIBIDO, el cobrado del grupo es la suma de esos valores; si ninguno lo trae, usar TOTAL_ESPERADO. Así no se duplican los agrupados y no se pierden los sueltos. Desglose por línea con la misma función (hoy usa IMPORTE, que ignora descuentos).
+- [ ] Opcional: al registrar un pago PAGADO, rellenar siempre TOTAL_RECIBIDO.
+- Decisión de Samy pendiente: confirmar que la regla anterior refleja el dinero realmente cobrado.
+
+---
+
 ## 2026-12-10 (mediodía) · chat WordPress
 
 **Pruebas del Apps Script nuevo (formulario de campus de Escaleritas)**
