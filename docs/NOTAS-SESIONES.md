@@ -19,6 +19,16 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 
 ---
 
+## 2026-12-11 (3) · chat Code — Media jornada: bono oculto y control de días
+
+**Hecho**
+- Nueva columna `MEDIO_MES_DIAS` al final de CLIENTES (solo cabecera; sin tocar datos). Vacío = límite de 10 días al mes; se sube por familia en meses de 5 semanas.
+- El **bono 10 usos de Atlántida deja de aparecer** en los selectores de actividad (nueva inscripción, registro completo y cambio de actividad) cuando el alumno/cliente es de media jornada.
+- **Días de uso:** se cuentan los días distintos con asistencia a cualquier actividad de CEIP Atlántida en el mes (ASISTENCIAS_EXTRA), por alumno. Da igual que las semanas sean contiguas o alternas.
+- En el pase de lista aparece «½ mes · n/10» (verde, ámbar al llegar al penúltimo, rojo al límite). Al guardar, si alguien pasa del límite se pide confirmación (aviso, no bloqueo). La ficha del cliente muestra los días de uso del mes.
+
+---
+
 ## 2026-12-11 (2) · chat Code — Familias de CEIP Atlántida de «dos semanas al mes»
 
 **Hecho**
