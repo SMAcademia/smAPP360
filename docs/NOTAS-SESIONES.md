@@ -19,6 +19,18 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 
 ---
 
+## 2026-12-11 (2) · chat Code — Familias de CEIP Atlántida de «dos semanas al mes»
+
+**Hecho**
+- Nueva columna `MEDIO_MES` al final de la hoja CLIENTES (`SÍ` = la familia acude dos semanas al mes, 10 días). Solo se añadió la cabecera; no se tocó ningún dato existente.
+- Regla: pagan la **mitad de cada servicio de CEIP Atlántida por separado** (temprana 27 → 13,50 y tardía 27 → 13,50 = 27 €), sin pack, sin descuento de hermanos y sin bono 10 usos. Los servicios de otros centros de esa familia se cobran con normalidad.
+- Aplicado en: ficha del cliente (interruptor «Dos semanas al mes»), generación masiva de pagos, importes de comunicación (cobro y mensajes WhatsApp/email), modal de pago (importe y concepto «· ½ mes») y proyección de Análisis.
+
+**Para el chat WordPress**
+- Sin cambios en el contrato del `doPost`; las preinscripciones no llevan este dato. La marca se pone a mano en la ficha del cliente.
+
+---
+
 ## 2026-12-11 · chat Code — Dashboard, Pagos y Análisis unificados
 
 **Hecho**
