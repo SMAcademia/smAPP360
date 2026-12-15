@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>SM Academia — Sistema 360°</title>
-<meta name="app-version" content="2.4.1-20261211">
+<meta name="app-version" content="2.4.2-20261215">
 <script>
 // Eliminar service workers heredados y limpiar caché antigua
 if ('serviceWorker' in navigator) {
@@ -9107,7 +9107,7 @@ function modalFactura(f) {
         </select></div>
     </div>`,
     `<button class="btn btn-secondary" onclick="closeModal()">Cancelar</button>
-     <button class="btn btn-primary" onclick="saveFactura(${JSON.stringify(isNew)},${JSON.stringify(f.ID_FACTURA||null)})">${isNew?'Crear factura':'Guardar cambios'}</button>`);
+     <button class="btn btn-primary" onclick="saveFactura(${isNew ? 'true' : 'false'},${f.ID_FACTURA ? `'${esc(String(f.ID_FACTURA))}'` : 'null'})">${isNew?'Crear factura':'Guardar cambios'}</button>`);
   calcTotalFac();
   const nifEl = document.getElementById('fac-nif-rec');
   if (nifEl) nifEl.addEventListener('input', function(){ const p=this.selectionStart; this.value=this.value.toUpperCase(); try{this.setSelectionRange(p,p)}catch(_){} });
@@ -12726,7 +12726,7 @@ async function _asesImportarPanel() {
         <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap">
           <button class="btn btn-secondary" style="font-size:12px" onclick="_asesSelAll(true)">Todo</button>
           <button class="btn btn-secondary" style="font-size:12px" onclick="_asesSelAll(false)">Ninguno</button>
-          <button class="btn btn-primary" id="btn-confirmar-imp" onclick="_asesConfirmarImport(${JSON.stringify(pendientes.map((f,i)=>({...f,_i:i})))})">
+          <button class="btn btn-primary" id="btn-confirmar-imp" onclick="_asesConfirmarImport(${esc(JSON.stringify(pendientes.map((f,i)=>({...f,_i:i}))))})">
             ✓ Importar seleccionadas
           </button>
         </div>
@@ -16606,7 +16606,7 @@ function modalSesionLista(s) {
       </div>
     </div>`,
     `<button class="btn btn-secondary" onclick="closeModal()">Cancelar</button>
-     <button class="btn btn-primary" onclick="guardarSesionCompleta(${isNew},${JSON.stringify(s.ID||null)})">
+     <button class="btn btn-primary" onclick="guardarSesionCompleta(${isNew},${s.ID ? `'${esc(String(s.ID))}'` : 'null'})">
        ${isNew ? '⚽ Crear sesión y guardar lista' : '💾 Guardar sesión y lista'}
      </button>`,
     'xl');
@@ -16741,6 +16741,13 @@ async function guardarSesionCompleta(isNew, sesionId) {
   const grupo = document.getElementById('ses-grupo')?.value||'';
   if (!fecha||!grupo) { showToast('Fecha y día son obligatorios','error'); return; }
 
+  // Bloquear el botón mientras se guarda (cancela el desbloqueo automático de 8 s de openModal)
+  const btn = document.querySelector('#modal-footer .btn-primary');
+  const txt0 = btn ? btn.textContent : '';
+  if (btn) { if (btn._unblockTimer) { clearTimeout(btn._unblockTimer); btn._unblockTimer = null; } btn.disabled = true; }
+  const setMsg   = t => { if (btn) btn.textContent = t; };
+  const resetBtn = () => { if (btn) { btn.disabled = false; btn.textContent = txt0; } };
+
   const sesRow = {
     FECHA:         fecha,
     HORA_INICIO:   document.getElementById('ses-hi')?.value||'',
@@ -16754,29 +16761,35 @@ async function guardarSesionCompleta(isNew, sesionId) {
   };
 
   try {
-    await writeToSheet('SESIONES', sesRow, isNew ? null : sesionId);
+    setMsg('Guardando sesión…');
+    const res = await writeToSheet('SESIONES', sesRow, isNew ? null : sesionId);
 
     let finalId = sesionId;
     if (isNew) {
-      await loadAllData();
-      // Buscar la sesión recién creada (la más reciente con esa fecha+grupo)
-      const match = [...DB.sesiones]
-        .filter(s => s.FECHA === fecha && s.GRUPO === grupo)
-        .sort((a,b) => String(b.ID||'').localeCompare(String(a.ID||''), undefined, {numeric:true}))[0];
-      finalId = match?.ID || null;
+      finalId = res?.id || null;
+      if (!finalId) {
+        // Respaldo: buscar la sesión recién creada (la más reciente con esa fecha+grupo)
+        setMsg('Cargando datos…');
+        await loadAllData();
+        const match = [...DB.sesiones]
+          .filter(s => s.FECHA === fecha && s.GRUPO === grupo)
+          .sort((a,b) => String(b.ID||'').localeCompare(String(a.ID||''), undefined, {numeric:true}))[0];
+        finalId = match?.ID || null;
+      }
     }
 
-    if (finalId) await _guardarListaEnModal(finalId, fecha);
+    if (finalId) await _guardarListaEnModal(finalId, fecha, setMsg);
 
     showToast(isNew ? 'Sesión creada y lista guardada' : 'Sesión y lista actualizadas');
     closeModal();
     loadAllData().then(sesiones);
   } catch(err) {
     showToast('Error: '+err.message, 'error');
+    resetBtn();
   }
 }
 
-async function _guardarListaEnModal(sesionId, fecha) {
+async function _guardarListaEnModal(sesionId, fecha, setMsg) {
   const checks = [...document.querySelectorAll('#ses-lista-checks input[type=checkbox]')];
   if (!checks.length) return;
 
@@ -16793,33 +16806,48 @@ async function _guardarListaEnModal(sesionId, fecha) {
   const prevRows = DB.asistenciasFutbol.filter(a => String(a.ID_SESION) === String(sesionId));
   const DIMS_COL = {tec:'EVAL_TECNICA', com:'EVAL_COMPRENSION', soc:'EVAL_SOCIOEMOCIONAL'};
 
-  let chain = Promise.resolve();
+  // Un jugador nuevo se añade en lote (una sola llamada); uno ya registrado solo se actualiza si ha cambiado algo
+  const igual = (a, b) => {
+    const x = String(a ?? '').trim(), y = String(b ?? '').trim();
+    return x === y || (x !== '' && y !== '' && !isNaN(x) && !isNaN(y) && parseFloat(x) === parseFloat(y));
+  };
+  const nuevas = [], cambios = [];
   checks.forEach(cb => {
     const aId  = cb.dataset.id;
     const pres = cb.checked;
     const prev = prevRows.find(r => String(r.ID_ALUMNO) === aId);
     if (!pres && !prev) return;
-    chain = chain.then(() => {
-      const alumno = DB.alumnos.find(a => String(a.ID_ALUMNO) === aId);
-      const ev     = evalMap[aId] || {};
-      const vals   = Object.values(ev).filter(v => v > 0);
-      const media  = vals.length ? (vals.reduce((s,v)=>s+v,0)/vals.length).toFixed(1) : '';
-      const evals  = {};
-      Object.entries(DIMS_COL).forEach(([k,col]) => { evals[col] = ev[k]||''; });
-      return writeToSheet('ASISTENCIAS_FUTBOL', {
-        FECHA:         fecha,
-        ID_SESION:     sesionId,
-        ID_ALUMNO:     aId,
-        NOMBRE_ALUMNO: alumno ? (alumno.NOMBRE+' '+(alumno.APELLIDOS||'')).trim() : '',
-        PRESENTE:      pres ? 'S' : 'N',
-        ES_MEJOR:      mejorId === aId ? 'S' : 'N',
-        ...evals,
-        MEDIA_DIARIA:  media,
-        OBSERVACIONES: obsMap[aId]||'',
-      }, prev?.ID||null);
-    });
+    const alumno = DB.alumnos.find(a => String(a.ID_ALUMNO) === aId);
+    const ev     = evalMap[aId] || {};
+    const vals   = Object.values(ev).filter(v => v > 0);
+    const media  = vals.length ? (vals.reduce((s,v)=>s+v,0)/vals.length).toFixed(1) : '';
+    const evals  = {};
+    Object.entries(DIMS_COL).forEach(([k,col]) => { evals[col] = ev[k]||''; });
+    const row = {
+      FECHA:         fecha,
+      ID_SESION:     sesionId,
+      ID_ALUMNO:     aId,
+      NOMBRE_ALUMNO: alumno ? (alumno.NOMBRE+' '+(alumno.APELLIDOS||'')).trim() : '',
+      PRESENTE:      pres ? 'S' : 'N',
+      ES_MEJOR:      mejorId === aId ? 'S' : 'N',
+      ...evals,
+      MEDIA_DIARIA:  media,
+      OBSERVACIONES: obsMap[aId]||'',
+    };
+    if (!prev) { nuevas.push(row); return; }
+    const mismo = ['PRESENTE','ES_MEJOR','EVAL_TECNICA','EVAL_COMPRENSION','EVAL_SOCIOEMOCIONAL','MEDIA_DIARIA','OBSERVACIONES']
+      .every(k => igual(prev[k], row[k])) && String(prev.FECHA||'').slice(0,10) === String(fecha).slice(0,10);
+    if (!mismo) cambios.push({ row, id: prev.ID });
   });
-  return chain;
+
+  if (nuevas.length) {
+    if (setMsg) setMsg(`Guardando lista (${nuevas.length} jugadores)…`);
+    await writeBatchToSheet('ASISTENCIAS_FUTBOL', nuevas);
+  }
+  for (let k = 0; k < cambios.length; k++) {
+    if (setMsg) setMsg(`Actualizando lista (${k+1}/${cambios.length})…`);
+    await writeToSheet('ASISTENCIAS_FUTBOL', cambios[k].row, cambios[k].id || null);
+  }
 }
 
 // ══════════════════════════════════════════════════════════════════════════
