@@ -19,6 +19,22 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 
 ---
 
+## 2026-12-15 (2) · chat Code — Preinscripciones vacías en la app, duplicado y despliegue automático
+
+**Hecho**
+- **Preinscripciones con datos vacíos en la app:** la pantalla leía columnas antiguas (`ID`, `FECHA_SOLICITUD`, `NOMBRE_TUTOR`, `EMAIL_TUTOR`, `TELÉFONO_TUTOR`…) y la hoja usa `ID_PREINSCRIPCION`, `FECHA`, `*_TUTOR1`, `TELEFONO_TUTOR1`, `ACTIVIDADES`, `OBSERVACIONES`. Los datos **sí llegaban bien a la hoja**; faltaba el ID en los botones Confirmar, Rechazar y Ver. Corregido con un alias al cargar (`_normPreinsc`) y la alta manual escribe ya con las columnas reales. El plugin no necesita cambios.
+- **Fila duplicada (PREINSC-003, Dylan Baños, dos filas con el mismo ID):** dos envíos casi simultáneos calculaban el mismo ID. `nuevaPreinscripcion` ahora trabaja con candado (`LockService`). **Requiere redesplegar el Apps Script.** La fila duplicada ya existente no se ha tocado: hay que borrar una a mano en la hoja.
+- **Despliegue automático del Apps Script:** nuevo `.github/workflows/deploy-gas.yml`. Al cambiar `scripts/Code.gs` o `scripts/appsscript.json` en `main`, sube el código con `clasp` y actualiza la implementación `AKfycbzRPAbr…` (misma URL). Necesita dos secretos de GitHub (ver abajo).
+
+**Pendiente (Samy, una sola vez, desde el PC)**
+- [ ] En https://script.google.com/home/usersettings activar «API de Google Apps Script».
+- [ ] En el PC: `npm i -g @google/clasp@2.4.2`, `clasp login` y copiar el contenido de `~/.clasprc.json`.
+- [ ] En GitHub, repositorio → Settings → Secrets and variables → Actions → New repository secret: `CLASPRC_JSON` (el contenido de ese archivo) y `GAS_SCRIPT_ID` (en Apps Script → Configuración del proyecto → ID de script).
+- [ ] Lanzar el workflow a mano (Actions → Desplegar Apps Script → Run workflow) para el primer despliegue; incluye el candado y los IDs de lote del 15-dic.
+- [ ] Borrar a mano la fila duplicada de PREINSC-003 en PREINSCRIPCIONES.
+
+---
+
 ## 2026-12-15 · chat Code — Pase de lista de SM Fútbol y IDs del guardado en lote
 
 **Hecho**

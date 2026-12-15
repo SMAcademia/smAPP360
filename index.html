@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>SM Academia — Sistema 360°</title>
-<meta name="app-version" content="2.4.2-20261215">
+<meta name="app-version" content="2.4.3-20261215">
 <script>
 // Eliminar service workers heredados y limpiar caché antigua
 if ('serviceWorker' in navigator) {
@@ -734,6 +734,22 @@ setInterval(queueFlush, 120000);
 // ══════════════════════════════════════════════════════════════════════════
 //  CARGA DE DATOS
 // ══════════════════════════════════════════════════════════════════════════
+// Rellena los alias de una fila de PREINSCRIPCIONES sin perder las columnas originales
+function _normPreinsc(r) {
+  const pick = (...v) => { const x = v.find(y => y !== undefined && y !== null && y !== ''); return x === undefined ? '' : x; };
+  return { ...r,
+    ID:                pick(r.ID, r.ID_PREINSCRIPCION),
+    FECHA_SOLICITUD:   pick(r.FECHA_SOLICITUD, r.FECHA),
+    NOMBRE_TUTOR:      pick(r.NOMBRE_TUTOR, r.NOMBRE_TUTOR1),
+    APELLIDOS_TUTOR:   pick(r.APELLIDOS_TUTOR, r.APELLIDOS_TUTOR1),
+    EMAIL_TUTOR:       pick(r.EMAIL_TUTOR, r.EMAIL_TUTOR1),
+    'TELÉFONO_TUTOR':  pick(r['TELÉFONO_TUTOR'], r.TELEFONO_TUTOR1),
+    NIF_TUTOR:         pick(r.NIF_TUTOR, r.NIF_TUTOR1),
+    ACTIVIDAD_INTERES: pick(r.ACTIVIDAD_INTERES, r.ACTIVIDADES),
+    NOTAS:             pick(r.NOTAS, r.OBSERVACIONES),
+  };
+}
+
 function loadAllData() {
   return gasRequest('GET_ALL', {}, 30000).then(raw => {
     if (!raw.ok) throw new Error(raw.error || 'Error al cargar datos');
@@ -848,7 +864,9 @@ function normalizarDB(raw) {
   DB.sesiones             = raw.sesiones             || [];
   DB.asistenciasFutbol    = raw.asistenciasFutbol    || [];
   DB.asistenciasExtra     = raw.asistenciasExtra     || [];
-  DB.preinscripciones     = raw.preinscripciones     || [];
+  // La hoja PREINSCRIPCIONES usa ID_PREINSCRIPCION, FECHA, *_TUTOR1, ACTIVIDADES…; la pantalla
+  // lee nombres cortos (ver _normPreinsc)
+  DB.preinscripciones     = (raw.preinscripciones || []).map(_normPreinsc);
   DB.nominas              = raw.nominas              || [];
   DB.ampaSocios              = raw.ampaSocios              || [];
   DB.solicitudes             = raw.solicitudes             || [];
@@ -2741,21 +2759,20 @@ function guardarPreinscManual() {
   const tnom = document.getElementById('pre-tnom')?.value.trim()||'';
   if (!nom || !tnom) { showToast('Nombre del alumno y del tutor son obligatorios','error'); return; }
   const row = {
-    FECHA_SOLICITUD:   new Date().toISOString().slice(0,10),
+    FECHA:             new Date().toISOString().slice(0,10),
     NOMBRE_ALUMNO:     nom.toUpperCase(),
     APELLIDOS_ALUMNO:  (document.getElementById('pre-ape')?.value.trim()||'').toUpperCase(),
     FECHA_NAC:         document.getElementById('pre-fnac')?.value||'',
     CURSO_ALUMNO:      document.getElementById('pre-curso')?.value||'',
-    NOMBRE_TUTOR:      tnom.toUpperCase(),
-    APELLIDOS_TUTOR:   (document.getElementById('pre-tape')?.value.trim()||'').toUpperCase(),
-    EMAIL_TUTOR:       (document.getElementById('pre-email')?.value.trim()||'').toLowerCase(),
-    'TELÉFONO_TUTOR':  document.getElementById('pre-tel')?.value.trim()||'',
+    NOMBRE_TUTOR1:     tnom.toUpperCase(),
+    APELLIDOS_TUTOR1:  (document.getElementById('pre-tape')?.value.trim()||'').toUpperCase(),
+    EMAIL_TUTOR1:      (document.getElementById('pre-email')?.value.trim()||'').toLowerCase(),
+    TELEFONO_TUTOR1:   document.getElementById('pre-tel')?.value.trim()||'',
     ACTIVIDADES: document.getElementById('pre-act')?.value||'',
     LINEA:             document.getElementById('pre-linea')?.value||'EXTRAESCOLARES',
     CENTRO:            esExtraescolar(document.getElementById('pre-linea')?.value||'') ? (document.getElementById('pre-centro')?.value||'') : '',
-    NOTAS:             document.getElementById('pre-notas')?.value.trim()||'',
+    OBSERVACIONES:     document.getElementById('pre-notas')?.value.trim()||'',
     ESTADO:            'RECIBIDA',
-    CANAL:             'MANUAL',
   };
   writeToSheet('PREINSCRIPCIONES', row, null)
     .then(()=>{ showToast('Preinscripción registrada'); closeModal(); loadAllData().then(preinscripciones); })
