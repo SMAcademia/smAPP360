@@ -19,6 +19,20 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 
 ---
 
+## 2026-12-15 (3) · chat Code — Despliegue manual hecho
+
+**Hecho**
+- Samy ha redesplegado el Apps Script a mano (15-dic) con el `Code.gs` de `main`: ya están activos el candado de `nuevaPreinscripcion`, los IDs correctos en `appendBatch` (`INSC-010`, `AF-025`…), el texto plano en teléfonos/NIF (`setValues`) y la lectura de horas. Falta probarlo con una preinscripción real desde los formularios.
+
+**Pendiente (Samy)**
+- [ ] (opcional) Configurar los secretos `CLASPRC_JSON` y `GAS_SCRIPT_ID` para que el despliegue sea automático.
+- [ ] Borrar a mano la fila duplicada de PREINSC-003 en PREINSCRIPCIONES.
+
+**Para el chat WordPress**
+- [ ] Cuando llegue la próxima preinscripción real: comprobar que el teléfono con `+34 …` queda como texto, que no aparecen filas duplicadas y que el ID sigue el formato `PREINSC-NNN`.
+
+---
+
 ## 2026-12-15 (2) · chat Code — Preinscripciones vacías en la app, duplicado y despliegue automático
 
 **Hecho**
