@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>SM Academia — Sistema 360°</title>
-<meta name="app-version" content="2.4.3-20261215">
+<meta name="app-version" content="2.4.4-20261215">
 <script>
 // Eliminar service workers heredados y limpiar caché antigua
 if ('serviceWorker' in navigator) {
@@ -804,22 +804,20 @@ function normalizarDB(raw) {
   DB.abonados             = raw.abonados             || [];
   DB.ausencias            = raw.ausencias            || [];
   // REGISTRO_HORARIO: el sheet usa un registro por fichaje (TIPO=ENTRADA/SALIDA + columna HORA).
-  // Emparejamos por ID_MONITOR+FECHA para obtener registros con HORA_ENTRADA/HORA_SALIDA/HORAS.
+  // Se emparejan por ID_MONITOR+FECHA y por orden de hora, para admitir varios turnos el mismo día
+  // (p. ej. mañana y tarde). Entradas o salidas repetidas a la misma hora (doble pulsación) se ignoran.
   (function() {
     const rhRaw = raw.registroHorario || [];
-    const pares = {}; // key = monitorId|fecha
+    const grupos = {}; // key = monitorId|fecha → filas ENTRADA/SALIDA
     const legacy = []; // filas NORMAL/CORRECCION/MANUAL/ERROR sin TIPO=ENTRADA|SALIDA
+    const minDe = h => { const m = String(h||'').match(/(\d{1,2}):(\d{2})/); return m ? (+m[1])*60 + (+m[2]) : 99999; };
 
-    for (const r of rhRaw) {
+    rhRaw.forEach((r, ord) => {
       const tipo = String(r.TIPO||'').toUpperCase();
       const monId = String(r.ID_MONITOR || r.ID_PERSONAL || '');
-      const key = monId + '|' + String(r.FECHA||'');
-      if (tipo === 'ENTRADA') {
-        if (!pares[key]) pares[key] = { monId, fecha: r.FECHA };
-        pares[key].entrada = r;
-      } else if (tipo === 'SALIDA') {
-        if (!pares[key]) pares[key] = { monId, fecha: r.FECHA };
-        pares[key].salida = r;
+      if (tipo === 'ENTRADA' || tipo === 'SALIDA') {
+        const key = monId + '|' + String(r.FECHA||'');
+        (grupos[key] = grupos[key] || { monId, fecha: r.FECHA, filas: [] }).filas.push({ r, tipo, ord });
       } else {
         // Filas antiguas o de legacy (NORMAL, CORRECCION, MANUAL, ERROR)
         legacy.push({
@@ -830,32 +828,46 @@ function normalizarDB(raw) {
           HORAS_TRABAJADAS: r.HORAS_TRABAJADAS || r.HORAS || '',
         });
       }
-    }
+    });
 
-    const combinados = Object.values(pares).map(p => {
-      const ent = p.entrada, sal = p.salida;
-      let horas = '';
-      if (ent?.HORA && sal?.HORA) {
-        const [he,me] = String(ent.HORA).split(':').map(Number);
-        const [hs,ms] = String(sal.HORA).split(':').map(Number);
-        const mins = (hs*60+ms) - (he*60+me);
-        if (mins > 0) horas = (mins/60).toFixed(2);
-      }
-      return {
-        ID:              ent?.ID || sal?.ID || '',
-        _entradaId:      ent?.ID || '',
-        _salidaId:       sal?.ID || '',
-        ID_MONITOR:      p.monId,
-        FECHA:           p.fecha,
-        HORA_ENTRADA:    ent?.HORA || '',
-        HORA_SALIDA:     sal?.HORA || '',
-        HORAS_TRABAJADAS:horas,
-        TIPO:            'NORMAL',
-        ACTIVO:          'SÍ',
-        JUSTIFICACION:   ent?.NOTAS || sal?.NOTAS || '',
-        ACTIVIDAD:       ent?.ACTIVIDAD || '',
-        CENTRO:          ent?.CENTRO || '',
-      };
+    const combinados = [];
+    Object.values(grupos).forEach(g => {
+      g.filas.sort((a, b) => minDe(a.r.HORA) - minDe(b.r.HORA) || a.ord - b.ord);
+      const pares = [];
+      g.filas.forEach(({ r, tipo }) => {
+        const ult = pares[pares.length - 1];
+        if (tipo === 'ENTRADA') {
+          if (ult && ult.entrada && !ult.salida && Math.abs(minDe(r.HORA) - minDe(ult.entrada.HORA)) <= 2) return; // duplicada (doble pulsación)
+          pares.push({ entrada: r });
+        } else {
+          if (ult && ult.entrada && !ult.salida) ult.salida = r;                                      // cierra el turno abierto
+          else if (ult && ult.salida && minDe(r.HORA) - minDe(ult.salida.HORA) <= 2) return;             // duplicada (doble pulsación)
+          else pares.push({ salida: r });                                                              // salida sin entrada
+        }
+      });
+      pares.forEach(p => {
+        const ent = p.entrada, sal = p.salida;
+        let horas = '';
+        if (ent?.HORA && sal?.HORA) {
+          const mins = minDe(sal.HORA) - minDe(ent.HORA);
+          if (mins > 0) horas = (mins/60).toFixed(2);
+        }
+        combinados.push({
+          ID:              ent?.ID || sal?.ID || '',
+          _entradaId:      ent?.ID || '',
+          _salidaId:       sal?.ID || '',
+          ID_MONITOR:      g.monId,
+          FECHA:           g.fecha,
+          HORA_ENTRADA:    ent?.HORA || '',
+          HORA_SALIDA:     sal?.HORA || '',
+          HORAS_TRABAJADAS:horas,
+          TIPO:            'NORMAL',
+          ACTIVO:          'SÍ',
+          JUSTIFICACION:   ent?.NOTAS || sal?.NOTAS || '',
+          ACTIVIDAD:       ent?.ACTIVIDAD || '',
+          CENTRO:          ent?.CENTRO || '',
+        });
+      });
     });
 
     DB.registroHorario = [...combinados, ...legacy]
@@ -13060,7 +13072,7 @@ function guardarSocio(id) {
 //  MÓDULO: REGISTRO HORARIO
 // ══════════════════════════════════════════════════════════════════════════
 function registroHorario() {
-  const today    = new Date().toISOString().slice(0,10);
+  const today    = _hoyCanarias();
   const nowTime  = new Date().toLocaleTimeString('es-ES', { hour:'2-digit', minute:'2-digit' });
   const myId     = String(currentUser?.id || '');
 
@@ -13071,21 +13083,24 @@ function registroHorario() {
     String(r.TIPO || 'NORMAL') !== 'ERROR'
   );
 
-  const entrada  = todayActive.find(r => r.HORA_ENTRADA && !r.HORA_SALIDA);
-  const completo = todayActive.find(r => r.HORA_ENTRADA &&  r.HORA_SALIDA);
+  const entrada   = todayActive.find(r => r.HORA_ENTRADA && !r.HORA_SALIDA);
+  const completos = todayActive.filter(r => r.HORA_ENTRADA && r.HORA_SALIDA);
+  const completo  = completos[0];
 
-  // Horas de hoy
+  // Horas de hoy (suma de todos los turnos cerrados)
   let horasHoy = '—';
-  if (completo?.HORAS_TRABAJADAS) horasHoy = completo.HORAS_TRABAJADAS + ' h';
+  const sumaHoras = completos.reduce((t, r) => t + (parseFloat(r.HORAS_TRABAJADAS) || 0), 0);
+  if (sumaHoras > 0) horasHoy = sumaHoras.toFixed(2) + ' h';
 
-  // Estado card
+  // Estado card: un turno abierto manda; con turnos cerrados se puede fichar otra entrada (mañana y tarde)
   let estadoCard, btnEntrada, btnSalida;
-  if (completo) {
-    estadoCard = `<span class="badge badge-green">✓ Jornada completa — ${horasHoy}</span>`;
-    btnEntrada = true; btnSalida = true;
-  } else if (entrada) {
-    estadoCard = `<span class="badge badge-amber">En curso desde ${esc(entrada.HORA_ENTRADA)}</span>`;
+  if (entrada) {
+    estadoCard = `<span class="badge badge-amber">En curso desde ${esc(entrada.HORA_ENTRADA)}</span>`
+      + (completos.length ? ` <span class="badge badge-gray">Hoy ya: ${horasHoy}</span>` : '');
     btnEntrada = true; btnSalida = false;
+  } else if (completo) {
+    estadoCard = `<span class="badge badge-green">✓ ${completos.length > 1 ? completos.length + ' turnos' : 'Turno'} completo${completos.length > 1 ? 's' : ''} — ${horasHoy}</span>`;
+    btnEntrada = false; btnSalida = true;
   } else {
     estadoCard = `<span class="badge badge-gray">Sin fichar hoy</span>`;
     btnEntrada = false; btnSalida = true;
@@ -13376,17 +13391,24 @@ async function guardarFichajeManual() {
   }
 }
 
+function _hoyCanarias() {
+  return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Atlantic/Canary' }).format(new Date());
+}
+let _fichando = false; // evita filas duplicadas por doble pulsación
+
 function ficharEntrada() {
   const hora  = new Intl.DateTimeFormat('es-ES',{timeZone:'Atlantic/Canary',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date());
-  const fecha = new Date().toISOString().slice(0,10);
+  const fecha = _hoyCanarias();
   const myId  = String(currentUser?.id||'');
 
-  // Guard: no duplicar si ya existe entrada activa hoy
+  // Guard: no duplicar si hay un turno abierto (entrada sin salida). Un turno ya cerrado no bloquea: puede haber otro (mañana y tarde).
   const yaActivo = DB.registroHorario.find(r =>
     String(r.ID_MONITOR)===myId && String(r.FECHA)===fecha &&
-    r.HORA_ENTRADA && String(r.TIPO||'').toUpperCase()!=='ERROR'
+    r.HORA_ENTRADA && !r.HORA_SALIDA && String(r.TIPO||'').toUpperCase()!=='ERROR'
   );
-  if (yaActivo) { showToast('Ya tienes un fichaje activo hoy', 'error'); return; }
+  if (yaActivo) { showToast('Ya tienes un turno abierto: ficha primero la salida', 'error'); return; }
+  if (_fichando) return;
+  _fichando = true;
 
   // Escribir una fila TIPO=ENTRADA con columna HORA (formato real del sheet)
   writeToSheet('REGISTRO_HORARIO', {
@@ -13413,17 +13435,20 @@ function ficharEntrada() {
     registroHorario();
     loadAllData().then(registroHorario).catch(()=>{});
   })
-  .catch(err => showToast('Error al fichar: ' + err.message, 'error'));
+  .catch(err => showToast('Error al fichar: ' + err.message, 'error'))
+  .finally(() => { _fichando = false; });
 }
 
 function ficharSalida() {
-  const today = new Date().toISOString().slice(0,10);
+  const today = _hoyCanarias();
   const myId  = String(currentUser?.id||'');
   const entrada = DB.registroHorario.find(r =>
     String(r.ID_MONITOR)===myId && String(r.FECHA)===today &&
     r.HORA_ENTRADA && !r.HORA_SALIDA && String(r.TIPO||'').toUpperCase()!=='ERROR'
   );
   if (!entrada) { showToast('No hay entrada fichada hoy','error'); return; }
+  if (_fichando) return;
+  _fichando = true;
 
   const hora = new Intl.DateTimeFormat('es-ES',{timeZone:'Atlantic/Canary',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date());
   const [he,me] = (entrada.HORA_ENTRADA||'00:00').split(':').map(Number);
@@ -13446,7 +13471,8 @@ function ficharSalida() {
     registroHorario();
     loadAllData().then(registroHorario).catch(()=>{});
   })
-  .catch(err => showToast('Error al fichar salida: ' + err.message, 'error'));
+  .catch(err => showToast('Error al fichar salida: ' + err.message, 'error'))
+  .finally(() => { _fichando = false; });
 }
 
 function corregirFichaje(id) {

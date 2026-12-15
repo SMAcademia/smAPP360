@@ -19,6 +19,16 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 
 ---
 
+## 2026-12-15 (4) · chat Code — Fichaje de mañana y tarde el mismo día
+
+**Hecho**
+- [nombre retirado] no podía fichar la entrada de la tarde: tras cerrar el turno de la mañana, la pantalla dejaba **desactivado** el botón de entrada («Jornada completa») y `ficharEntrada` rechazaba con «Ya tienes un fichaje activo hoy». Además, el registro solo admitía una pareja entrada/salida por día.
+- Ahora se admiten **varios turnos al día**: las filas ENTRADA/SALIDA se emparejan por hora; solo bloquea un turno abierto (entrada sin salida). Las horas de hoy suman todos los turnos. Una doble pulsación ya no crea filas repetidas (entradas/salidas a ≤ 2 min se tratan como duplicadas) y hay un seguro contra doble clic.
+- La fecha de «hoy» al fichar usa la hora de Canarias (antes UTC).
+- No se ha modificado ninguna fila de REGISTRO_HORARIO; las filas duplicadas antiguas (RH-162/163/164, RH-174/175, RH-183/184…) siguen en la hoja pero la app ya no las cuenta dos veces.
+
+---
+
 ## 2026-12-15 (3) · chat Code — Despliegue manual hecho
 
 **Hecho**
