@@ -1,0 +1,62 @@
+name: Desplegar Apps Script
+
+# Cada vez que cambia scripts/Code.gs o scripts/appsscript.json en main, sube el código
+# al proyecto de Apps Script y actualiza la implementación existente (la URL no cambia).
+# También se puede lanzar a mano desde la pestaña Actions.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/Code.gs'
+      - 'scripts/appsscript.json'
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-gas
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      # Implementación que usan la app, reservar.html, inscripcion.html y el plugin de WordPress
+      DEPLOYMENT_ID: AKfycbzRPAbr64l1xmFBhMIKxQoovkNCFCQEVOZ7zoUT_M0HqfLuqysdak-gPBgmGkqCCNfueQ
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Comprobar que están los secretos
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          GAS_SCRIPT_ID: ${{ secrets.GAS_SCRIPT_ID }}
+        run: |
+          if [ -z "$CLASPRC_JSON" ] || [ -z "$GAS_SCRIPT_ID" ]; then
+            echo "::error::Faltan los secretos CLASPRC_JSON y/o GAS_SCRIPT_ID (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+
+      - name: Instalar clasp
+        run: npm install -g @google/clasp@2.4.2
+
+      - name: Configurar clasp
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          GAS_SCRIPT_ID: ${{ secrets.GAS_SCRIPT_ID }}
+        run: |
+          printf '%s' "$CLASPRC_JSON" > "$HOME/.clasprc.json"
+          printf '{"scriptId":"%s","rootDir":"."}' "$GAS_SCRIPT_ID" > scripts/.clasp.json
+
+      - name: Subir el código
+        working-directory: scripts
+        run: clasp push --force
+
+      - name: Actualizar la implementación
+        working-directory: scripts
+        run: clasp deploy --deploymentId "$DEPLOYMENT_ID" --description "auto ${GITHUB_SHA::7}"
+
+      - name: Limpiar credenciales
+        if: always()
+        run: rm -f "$HOME/.clasprc.json" scripts/.clasp.json

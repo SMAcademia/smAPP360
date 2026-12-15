@@ -671,7 +671,16 @@ function stripAccents_(str) {
 // ===========================================================================
 //  PREINSCRIPCION PUBLICA (desde inscripcion.html)
 // ===========================================================================
+// Con candado: dos envíos casi simultáneos del formulario (reintento de Jetpack, doble clic)
+// calculaban el mismo ID y se guardaban dos filas iguales.
 function nuevaPreinscripcion(data) {
+  var lock = LockService.getScriptLock();
+  try { lock.waitLock(20000); } catch (e) { return { ok: false, error: 'Escritura simultanea. Reintenta.' }; }
+  try { return nuevaPreinscripcion_(data); }
+  finally { try { lock.releaseLock(); } catch (e2) {} }
+}
+
+function nuevaPreinscripcion_(data) {
   var book  = ss_();
   var sheet = book.getSheetByName('PREINSCRIPCIONES');
   if (!sheet) return { ok: false, error: 'Hoja PREINSCRIPCIONES no encontrada' };
