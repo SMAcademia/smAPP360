@@ -19,6 +19,20 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 
 ---
 
+## 2026-12-15 (5) · chat Code — Revisión del estado
+
+**Hecho**
+- [x] Fila duplicada de PREINSC-003 (Dylan Baños) eliminada de PREINSCRIPCIONES a petición de Samy; quedan PREINSC-001 a 004 una vez cada una.
+- Comprobación de solo lectura de los IDs: las altas hechas en lote **antes** del redespliegue del 15-dic llevan el formato antiguo (`INSCRIPCIONES-0215`…`0299`, `ASISTENCIAS_FUTBOL-0094`…`0097`). Son únicos y funcionan; **no se renombran** porque PAGOS y otras hojas los referencian. Desde el redespliegue, el lote genera `INSC-NNN` / `AF-NNN` y sigue la numeración de las filas con el formato correcto.
+
+**Pendiente (comprobar con datos reales)**
+- [ ] Que Keina fiche la entrada de la tarde con la versión 2.4.4 (recargar la app). Si falla, anotar el mensaje exacto.
+- [ ] Próxima preinscripción real: teléfono `+34 …` como texto, sin duplicados, ID `PREINSC-NNN`.
+- [ ] Prueba de una reserva pública para confirmar que llega el correo de confirmación.
+- [ ] Generar los pagos pendientes de diciembre y cargar después el PDF del extracto en Banco.
+
+---
+
 ## 2026-12-15 (4) · chat Code — Fichaje de mañana y tarde el mismo día
 
 **Hecho**
