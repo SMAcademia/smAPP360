@@ -19,6 +19,17 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 
 ---
 
+## 2026-12-15 · chat Code — Pase de lista de SM Fútbol y IDs del guardado en lote
+
+**Hecho**
+- Pase de lista de sesiones de SM Fútbol: el botón se bloquea con progreso («Guardando sesión…», «Guardando lista (18 jugadores)…»), la lista nueva se guarda en **una sola llamada en lote** (antes una escritura por jugador, ~1 min) y, al editar, solo se escriben los jugadores que han cambiado. El modal se cierra al terminar. Además, el botón de una sesión **ya existente** tenía el `onclick` roto y no hacía nada; corregido (también en el modal de factura existente y en el botón de importar de Asesoría).
+- `scripts/Code.gs` (`appendBatch`): los IDs de las filas guardadas en lote salían como `INSCRIPCIONES-0010`; ahora usan el mismo formato que las altas individuales (`INSC-010`, `AF-025`…). **Requiere redesplegar el Apps Script.** Las filas antiguas creadas en lote conservan su ID actual.
+
+**Pendiente (Samy)**
+- [ ] Redesplegar el Apps Script (Nueva versión) para que el lote use los IDs correctos.
+
+---
+
 ## 2026-12-11 (6) · chat Code — Conciliación bancaria: PDF y emparejamiento por nombre
 
 **Hecho**

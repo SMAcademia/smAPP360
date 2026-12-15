@@ -463,16 +463,23 @@ function appendBatch(sheetName, rows) {
       .map(function(h) { return String(h).trim(); });
 
     var idCol    = headers[0];
-    var lastRow  = sheet.getLastRow();
-    var nextNum  = lastRow;  // fila actual para generar IDs secuenciales
+    // IDs con el mismo formato que las altas individuales (INSC-010, AF-025…), no «HOJA-0010»
+    var primero  = nextId_(sheet, sheetName, headers);
+    var mId      = /^(.*?)(\d+)$/.exec(String(primero));
+    var idPref   = mId ? mId[1] : '';
+    var idNum    = mId ? parseInt(mId[2], 10) : (parseInt(primero, 10) || 1);
+    var idNumerico = !mId;
+    var nuevoId  = function() {
+      var n = idNum++;
+      return idNumerico ? n : idPref + (n < 10 ? '00' + n : n < 100 ? '0' + n : String(n));
+    };
 
     var matrix = [];
     var generatedIds = [];
 
     rows.forEach(function(rowObj) {
       if (idCol && !rowObj[idCol]) {
-        nextNum++;
-        rowObj[idCol] = sheetName + '-' + String(nextNum).padStart(4, '0');
+        rowObj[idCol] = nuevoId();
       }
       var newRow = headers.map(function(h) {
         var v = (rowObj[h] !== undefined && rowObj[h] !== null) ? rowObj[h] : '';
