@@ -7864,8 +7864,6 @@ function _parseBBVA(rows) {
       partes.push(t);
     });
     const concepto = partes.join(' ');
-    // Algunos Excel traen los cargos en positivo: se deducen por el tipo de movimiento
-    if (importe > 0 && /pago con tarjeta|pago tarjeta|compra|adeudo|recibo|cargo|comisi|retirada|reintegro|transferencia emitida|bizum enviado|env[ií]o/i.test(concepto)) importe = -importe;
     const cat = _bancoCatAuto(concepto, importe > 0);
     movs.push({ fecha, concepto, importe, cat });
   }
