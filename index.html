@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>SM Academia — Sistema 360°</title>
-<meta name="app-version" content="2.4.9-20261217">
+<meta name="app-version" content="2.4.10-20261217">
 <script>
 // Eliminar service workers heredados y limpiar caché antigua
 if ('serviceWorker' in navigator) {
@@ -8140,7 +8140,7 @@ function _bancoTabla() {
       <div class="card-title" style="margin:0">2. Movimientos — clasificar</div>
       <span style="font-size:12px;color:var(--text3)">${confirmados} cobro${confirmados===1?'':'s'} asignado${confirmados===1?'':'s'}</span>
       <button class="btn btn-sm btn-secondary" onclick="_bancoAutoMatch();_bancoRender()" style="margin-left:auto">🔄 Re-autocruzar</button>
-      ${confirmados > 0 ? `<button class="btn btn-sm" style="background:var(--green);color:#fff" onclick="_bancoConfirmar()">✓ Confirmar ${confirmados} cobro${confirmados===1?'':'s'}</button>` : ''}
+      ${confirmados > 0 ? `<button class="btn btn-sm" id="banco-conf-btn" style="background:var(--green);color:#fff" onclick="_bancoConfirmar()">✓ Confirmar ${confirmados} cobro${confirmados===1?'':'s'}</button>` : ''}
     </div>
     ${saveBar}
     <div class="table-wrap">
@@ -8163,30 +8163,57 @@ function _bancoCatSet(idx, cat) {
   _bancoRender();
 }
 
+let _bancoConfirmando = false;
 async function _bancoConfirmar() {
   const entradas = Object.entries(_bancoMatches).filter(([,pid]) => pid);
-  if (!entradas.length) return;
-  let ok = 0, err = 0;
-  for (const [idxStr, pagoId] of entradas) {
-    const mov  = _bancoMovs[parseInt(idxStr)];
-    const pago = DB.pagos.find(p => String(p.ID_PAGO||p.ID||'') === pagoId);
-    if (!pago) continue;
-    try {
-      await writeToSheet('PAGOS', {
-        ESTADO:         'PAGADO',
-        FECHA:          mov.fecha || new Date().toISOString().slice(0,10),
-        TOTAL_RECIBIDO: mov.importe,
-        MÉTODO:         pago.MÉTODO || 'TRANSFERENCIA',
-        NOTAS:          (pago.NOTAS ? pago.NOTAS + '\n' : '') + 'Importado extracto BBVA ' + mov.fecha,
-      }, pagoId);
-      pago.ESTADO         = 'PAGADO';
-      pago.FECHA          = mov.fecha;
-      pago.TOTAL_RECIBIDO = mov.importe;
-      ok++;
-    } catch(e) { err++; }
+  if (!entradas.length || _bancoConfirmando) return;
+  _bancoConfirmando = true;
+
+  // Botón bloqueado con indicador de progreso
+  const btn = document.getElementById('banco-conf-btn');
+  const txt0 = btn ? btn.textContent : '';
+  if (btn) {
+    if (btn._unblockTimer) { clearTimeout(btn._unblockTimer); btn._unblockTimer = null; }
+    btn.disabled = true; btn.style.opacity = '.75';
   }
-  showToast(`${ok} pago${ok===1?'':'s'} marcado${ok===1?'':'s'} como cobrado${ok===1?'':'s'}` + (err ? ` · ${err} error${err>1?'es':''}` : ''), err ? 'error' : 'success');
+  const progreso = t => { if (btn) btn.innerHTML = '<span class="modal-spin" style="display:inline-block;animation:spin .7s linear infinite">⏳</span> ' + t; };
+
+  let ok = 0, err = 0, primerError = '';
+  try {
+    for (let k = 0; k < entradas.length; k++) {
+      const [idxStr, pagoId] = entradas[k];
+      progreso('Confirmando ' + (k + 1) + '/' + entradas.length + '…');
+      const mov  = _bancoMovs[parseInt(idxStr)];
+      const pago = DB.pagos.find(p => String(p.ID_PAGO||p.ID||'') === pagoId);
+      if (!pago) continue;
+      try {
+        await writeToSheet('PAGOS', {
+          ESTADO:         'PAGADO',
+          FECHA:          mov.fecha || new Date().toISOString().slice(0,10),
+          TOTAL_RECIBIDO: mov.importe,
+          MÉTODO:         pago.MÉTODO || 'TRANSFERENCIA',
+          NOTAS:          (pago.NOTAS ? pago.NOTAS + '\n' : '') + 'Importado extracto BBVA ' + mov.fecha,
+        }, pagoId);
+        pago.ESTADO         = 'PAGADO';
+        pago.FECHA          = mov.fecha;
+        pago.TOTAL_RECIBIDO = mov.importe;
+        pago.NOTAS          = (pago.NOTAS ? pago.NOTAS + '\n' : '') + 'Importado extracto BBVA ' + mov.fecha;
+        ok++;
+      } catch(e) { err++; if (!primerError) primerError = e.message || String(e); }
+    }
+  } finally {
+    _bancoConfirmando = false;
+  }
+  showToast(`${ok} pago${ok===1?'':'s'} marcado${ok===1?'':'s'} como cobrado${ok===1?'':'s'}` + (err ? ` · ${err} con error (${primerError})` : ''), err ? 'error' : 'success');
+  // Lo confirmado pasa a «ya cobrado»; lo no confirmado sigue sin asignar
   _bancoMatches = {};
+  _bancoCobrados = {};
+  const usadosC = new Set();
+  _bancoMovs.forEach((m, i) => {
+    if (m.importe <= 0) return;
+    const pc = _bancoBuscarCobrado(m, usadosC);
+    if (pc) { const id = String(pc.ID_PAGO || pc.ID || ''); _bancoCobrados[i] = id; usadosC.add(id); }
+  });
   _bancoRender();
 }
 
