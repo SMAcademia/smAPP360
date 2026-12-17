@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>SM Academia — Sistema 360°</title>
-<meta name="app-version" content="2.4.5-20261217">
+<meta name="app-version" content="2.4.6-20261217">
 <script>
 // Eliminar service workers heredados y limpiar caché antigua
 if ('serviceWorker' in navigator) {
@@ -7930,15 +7930,42 @@ function _bancoScoreNombre(concepto, p) {
 function _bancoSinConcepto(mov) {
   return /sin concepto/i.test(mov.concepto || '') || !_bancoTokens(mov.concepto).length;
 }
+// Cobros que ya están registrados como PAGADOS: el movimiento se reconoce y no se vuelve a asignar.
+// Señal fuerte: el pago lleva la nota «Importado extracto BBVA <fecha>» de una importación anterior.
+// Si no, mismo importe + nombre en común + fecha del pago a ≤ 3 días.
+let _bancoCobrados = {};
+function _bancoBuscarCobrado(mov, usados) {
+  const idDe = p => String(p.ID_PAGO || p.ID || '');
+  const cands = DB.pagos.filter(p => {
+    const e = String(p.ESTADO||'').toUpperCase();
+    if (e !== 'PAGADO' && e !== 'PARCIAL') return false;
+    if (usados.has(idDe(p))) return false;
+    return Math.abs((_recibidoDe(p) || esperadoDe(p)) - mov.importe) <= 0.05;
+  });
+  const exacto = cands.find(p => String(p.NOTAS||'').includes('Importado extracto BBVA ' + mov.fecha));
+  if (exacto) return exacto;
+  if (_bancoSinConcepto(mov)) return null;
+  const dias = (a, b) => Math.abs((new Date(a) - new Date(b)) / 86400000);
+  const sc = cands.map(p => ({ p, n: _bancoScoreNombre(mov.concepto, p), d: p.FECHA ? dias(String(p.FECHA).slice(0,10), mov.fecha) : 99 }))
+    .filter(x => x.n > 0 && x.d <= 3).sort((a, b) => b.n - a.n || a.d - b.d);
+  return sc.length ? sc[0].p : null;
+}
 function _bancoAutoMatch() {
   const idDe = p => String(p.ID_PAGO || p.ID || '');
   const pendientes = DB.pagos.filter(p => String(p.ESTADO||'').toUpperCase() === 'PENDIENTE');
   const usados = new Set(Object.values(_bancoMatches));
+  _bancoCobrados = {};
+  const usadosC = new Set();
+  _bancoMovs.forEach((mov, idx) => {
+    if (mov.importe <= 0) return;
+    const pc = _bancoBuscarCobrado(mov, usadosC);
+    if (pc) { _bancoCobrados[idx] = idDe(pc); usadosC.add(idDe(pc)); }
+  });
   const candidatos = mov => pendientes.filter(p => !usados.has(idDe(p)) && Math.abs(esperadoDe(p) - mov.importe) <= 0.05);
   // 1.ª pasada: mismo importe y coincidencia de nombre; 2.ª: importe único sin ambigüedad
   [true, false].forEach(porNombre => {
     _bancoMovs.forEach((mov, idx) => {
-      if (mov.importe <= 0 || _bancoMatches[idx] || _bancoSinConcepto(mov)) return;
+      if (mov.importe <= 0 || _bancoMatches[idx] || _bancoCobrados[idx] || _bancoSinConcepto(mov)) return;
       const cands = candidatos(mov);
       if (!cands.length) return;
       if (porNombre) {
@@ -7981,7 +8008,7 @@ function _bancoTabla() {
       ${_bancoCatSelectHtml('', mov.cat, !esIngreso)}
     </select>`;
 
-    const pagoSel = esIngreso ? `<select style="font-size:11px;max-width:200px;padding:2px 4px" onchange="_bancoSetMatch(${idx},this.value)">
+    const pagoSel = esIngreso && _bancoCobrados[idx] ? `<span style="font-size:11px;font-weight:700;background:var(--green);color:#fff;padding:2px 8px;border-radius:10px" title="Este movimiento ya corresponde a un pago registrado como cobrado">✓ ya cobrado · pago ${esc(_bancoCobrados[idx])}</span>` : esIngreso ? `<select style="font-size:11px;max-width:200px;padding:2px 4px" onchange="_bancoSetMatch(${idx},this.value)">
       <option value="">— Sin asignar —</option>
       ${pendientes.map(p => {
         const alu = DB.alumnos.find(a => String(a.ID_ALUMNO) === String(p.ID_ALUMNO));
@@ -8155,10 +8182,23 @@ async function _bancoGuardarHistorico() {
     };
   });
 
+  // Omitir los movimientos que ya están en el histórico (misma fecha, importe y concepto); los idénticos del mismo día se cuentan uno a uno
+  const claveH = r => [String(r.FECHA||'').slice(0,10), (parseFloat(r.IMPORTE)||0).toFixed(2), String(r.CONCEPTO||'').trim().toLowerCase().replace(/\s+/g,' ')].join('|');
+  const yaGuardados = new Map();
+  (DB.bancoHistorico || []).forEach(r => { const k = claveH(r); yaGuardados.set(k, (yaGuardados.get(k) || 0) + 1); });
+  const nuevas = rows.filter(r => { const k = claveH(r), n = yaGuardados.get(k) || 0; if (n > 0) { yaGuardados.set(k, n - 1); return false; } return true; });
+  const repetidas = rows.length - nuevas.length;
+  if (!nuevas.length) {
+    showToast('Todos los movimientos ya estaban guardados en el histórico', 'info');
+    if (btn) { btn.disabled = false; btn.innerHTML = '💾 Guardar en histórico'; }
+    return;
+  }
+  rows.length = 0; nuevas.forEach(r => rows.push(r));
+
   try {
     const res = await writeBatchToSheet('BANCO_HISTORICO', rows);
     const ok = res.count || rows.length;
-    showToast(`✅ ${ok} movimiento${ok===1?'':'s'} guardado${ok===1?'':'s'} en histórico ${mes}`, 'success');
+    showToast(`✅ ${ok} movimiento${ok===1?'':'s'} guardado${ok===1?'':'s'} en histórico ${mes}` + (repetidas ? ` · ${repetidas} ya estaban` : ''), 'success');
     if (!DB.bancoHistorico) DB.bancoHistorico = [];
     rows.forEach(r => DB.bancoHistorico.push(r));
   } catch(e) {
