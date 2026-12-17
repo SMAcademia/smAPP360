@@ -19,6 +19,14 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 
 ---
 
+## 2026-12-17 (2) · chat Code — Banco: reconocer cobros ya registrados y no duplicar el histórico
+
+**Hecho**
+- Al cargar un extracto, los movimientos que ya corresponden a un pago **PAGADO/PARCIAL** se reconocen y se marcan «✓ ya cobrado · pago N» (no se vuelven a asignar). Criterios: nota «Importado extracto BBVA <fecha>» de una importación anterior (señal fuerte), o mismo importe + nombre en común + fecha del pago a ≤ 3 días. Con el extracto del 10-dic reconoce 26 movimientos.
+- «Guardar en histórico» omite los movimientos que ya están en BANCO_HISTORICO (misma fecha, importe y concepto; los idénticos del mismo día se cuentan uno a uno) y avisa de cuántos ya estaban.
+
+---
+
 ## 2026-12-17 · chat Code — Excel de BBVA: conceptos y signo
 
 **Hecho**
