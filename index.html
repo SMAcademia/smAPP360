@@ -1666,39 +1666,70 @@ function _actIdsRecogida() {
 }
 // Fuente de verdad: asistencias a recogida (temprana + tardía). Fallback a OBSERVACIONES si no hay datos live.
 // insc opcional: si se pasa, solo se cuentan asistencias desde su FECHA_ALTA (evita contar épocas de cuota mensual).
-function bonoUsosReales(aluId, actId, insc) {
-  const aluIdStr  = String(aluId);
-  const fechaMin  = insc ? String(insc.FECHA_ALTA||'').slice(0,10) : '';
-  const desdeBono = s => !fechaMin || String(s.FECHA||'').slice(0,10) >= fechaMin;
-  const enSesion  = s => String(s.ALUMNOS_PRESENTES||'').split(',').map(x=>x.trim()).includes(aluIdStr);
-  // 1. Actividad propia del bono (por compatibilidad futura)
-  const propias = (DB.asistenciasExtra||[]).filter(s => String(s.ID_ACTIVIDAD||'') === String(actId) && enSesion(s) && desdeBono(s));
-  if (propias.length) return propias.length;
-  // 2. Asistencias a recogida temprana + tardía (fuente principal real)
-  const recIds = _actIdsRecogida();
-  if (!recIds.length) return 0;
-  return (DB.asistenciasExtra||[]).filter(s => recIds.includes(String(s.ID_ACTIVIDAD||'')) && enSesion(s) && desdeBono(s)).length;
+// ── Bolsa de usos compartida entre hermanos ──────────────────────────────
+// Columna INSCRIPCIONES.BONO_COMPARTIDO = ID_INSCRIPCION del bono titular. Una inscripción al bono con
+// precio 0 y BONO_COMPARTIDO apunta a la bolsa de otro bono (el hermano/a puede usarlo, no se le cobra).
+// Varios bonos pagados enlazados a la misma bolsa suman capacidad (2 bonos = 20 usos).
+function _inscIdDe(i){ return String(i.ID_INSCRIPCION||i.ID||''); }
+function _bonoPrecioIns(i){ return parseFloat(String(i.PRECIO_ACORDADO||'0').replace(',','.'))||0; }
+function _bonoTitularId(ins){ const l=String(ins.BONO_COMPARTIDO||'').trim(); return l || _inscIdDe(ins); }
+function _bonoPool(ins){
+  const tid=_bonoTitularId(ins), mid=_inscIdDe(ins);
+  return (DB.inscripciones||[]).filter(i=>{
+    const id=_inscIdDe(i);
+    if (id===mid || id===tid) return true;
+    return String(i.BONO_COMPARTIDO||'').trim()===tid && String(i.ESTADO||'').toUpperCase()==='ACTIVA';
+  });
 }
-function bonoFechasReales(aluId, actId, insc) {
-  const aluIdStr  = String(aluId);
-  const fechaMin  = insc ? String(insc.FECHA_ALTA||'').slice(0,10) : '';
-  const desdeBono = s => !fechaMin || String(s.FECHA||'').slice(0,10) >= fechaMin;
-  const enSesion  = s => String(s.ALUMNOS_PRESENTES||'').split(',').map(x=>x.trim()).includes(aluIdStr);
-  // 1. Actividad propia del bono
-  const propias = (DB.asistenciasExtra||[])
-    .filter(s => String(s.ID_ACTIVIDAD||'') === String(actId) && enSesion(s) && desdeBono(s))
-    .map(s => String(s.FECHA||'')).filter(Boolean).sort();
-  if (propias.length) return propias;
-  // 2. Asistencias a recogida temprana + tardía (misma fuente que bonoUsosReales)
+function _bonoPrincipal(ins){
+  const pool=_bonoPool(ins);
+  const pag=pool.filter(i=>_bonoPrecioIns(i)>0)
+    .sort((a,b)=>String(a.FECHA_ALTA||'').localeCompare(String(b.FECHA_ALTA||''))||_inscIdDe(a).localeCompare(_inscIdDe(b)));
+  if (pag.length) return pag[0];
+  return pool.find(i=>_inscIdDe(i)===_bonoTitularId(ins)) || ins;
+}
+function _bonoEsPrincipal(ins){ return _inscIdDe(_bonoPrincipal(ins))===_inscIdDe(ins); }
+function bonoAlumnosPool(ins){ return [...new Set(_bonoPool(ins).map(i=>String(i.ID_ALUMNO)))]; }
+function bonoEsCompartido(ins){ return bonoAlumnosPool(ins).length>1 || _bonoPool(ins).length>1; }
+function bonoNombresPool(ins){
+  return bonoAlumnosPool(ins).map(id=>{ const a=DB.alumnos.find(x=>String(x.ID_ALUMNO)===id); return a?(a.NOMBRE+' '+(a.APELLIDOS||'')).trim():id; });
+}
+function bonoCapInsc(ins, actNombre){
+  const capOf=i=>{ const a=DB.actividades.find(x=>String(x.ID)===String(i.ID_ACTIVIDAD)); return bonoCapacidad(a?.NOMBRE||actNombre||''); };
+  const pag=_bonoPool(ins).filter(i=>_bonoPrecioIns(i)>0);
+  if (!pag.length) return capOf(ins);
+  return pag.reduce((t,i)=>t+capOf(i),0);
+}
+// Sesiones que gastan usos de la bolsa: [{fecha, actId, alu}]. Un uso = un niño × un servicio × un día.
+// En bolsas compartidas, un día en que el niño ya paga mensualidad de esa recogida no gasta bono.
+function _bonoSesionesPool(aluId, actId, insc) {
   const recIds = _actIdsRecogida();
-  if (recIds.length) {
-    const fechas = (DB.asistenciasExtra||[])
-      .filter(s => recIds.includes(String(s.ID_ACTIVIDAD||'')) && enSesion(s) && desdeBono(s))
-      .map(s => String(s.FECHA||'')).filter(Boolean).sort();
-    if (fechas.length) return fechas;
-  }
-  // 3. Último recurso: OBSERVACIONES (puede estar desactualizado)
-  return bonoFechas(insc);
+  const pool   = insc ? _bonoPool(insc) : [];
+  const alus   = insc ? bonoAlumnosPool(insc) : [String(aluId)];
+  const compart = insc ? bonoEsCompartido(insc) : false;
+  const out = [];
+  alus.forEach(alu => {
+    const altas = pool.filter(i=>String(i.ID_ALUMNO)===alu).map(i=>String(i.FECHA_ALTA||'').slice(0,10)).filter(Boolean).sort();
+    const fechaMin = insc ? (altas[0]||'') : '';
+    const desdeBono = s => !fechaMin || String(s.FECHA||'').slice(0,10) >= fechaMin;
+    const enSesion  = s => String(s.ALUMNOS_PRESENTES||'').split(',').map(x=>x.trim()).includes(alu);
+    // Recogidas que este niño ya paga cada mes (no gastan bono en bolsas compartidas)
+    const mensuales = new Set(compart ? (DB.inscripciones||[]).filter(i =>
+        String(i.ID_ALUMNO)===alu && String(i.ESTADO||'').toUpperCase()==='ACTIVA' &&
+        String(i.TIPO_PRECIO||'').toUpperCase()==='MENSUALIDAD' && _bonoPrecioIns(i)>0 &&
+        recIds.includes(String(i.ID_ACTIVIDAD||''))
+      ).map(i=>String(i.ID_ACTIVIDAD)) : []);
+    const propias = (DB.asistenciasExtra||[]).filter(s => String(s.ID_ACTIVIDAD||'')===String(actId) && enSesion(s) && desdeBono(s));
+    const ses = propias.length ? propias
+      : (recIds.length ? (DB.asistenciasExtra||[]).filter(s => recIds.includes(String(s.ID_ACTIVIDAD||'')) && !mensuales.has(String(s.ID_ACTIVIDAD||'')) && enSesion(s) && desdeBono(s)) : []);
+    ses.forEach(s => out.push({ fecha:String(s.FECHA||''), actId:String(s.ID_ACTIVIDAD||''), alu }));
+  });
+  return out;
+}
+function bonoUsosReales(aluId, actId, insc) { return _bonoSesionesPool(aluId, actId, insc).length; }
+function bonoFechasReales(aluId, actId, insc) {
+  const f = _bonoSesionesPool(aluId, actId, insc).map(x=>x.fecha).filter(Boolean).sort();
+  return f.length ? f : (insc ? bonoFechas(insc) : []);
 }
 function bonoObsActualizada(insc, usoNuevo, fecha, actId){
   let obs = String(insc.OBSERVACIONES||'');
@@ -2232,7 +2263,7 @@ function modalAlumno(a) {
     const filasInsc = inscsAlu.map(i => {
       const act = DB.actividades.find(x => String(x.ID) === String(i.ID_ACTIVIDAD));
       const esBono = act && esBonoUsos(act.NOMBRE||'', i);
-      const cap    = esBono ? bonoCapacidad(act.NOMBRE) : 0;
+      const cap    = esBono ? bonoCapInsc(i, act.NOMBRE) : 0;
       const aluIdStr = String(a.ID_ALUMNO||'');
       const actIdStr = String(i.ID_ACTIVIDAD||'');
       const usosRealesVal = esBono ? bonoUsosReales(aluIdStr, actIdStr, i) : 0;
@@ -2288,6 +2319,7 @@ function modalAlumno(a) {
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:4px">${fechaItems}</div>
           ${recogidaHtml}
+          ${_bonoCompartirHtml(i, canEditBono)}
           ${btnCorr}
         </div>`;
       }
@@ -3342,6 +3374,100 @@ function toggleDescuentoIns() {
 }
 
 // ══════════════════════════════════════════════════════════════════════════
+//  BOLSA COMPARTIDA DE BONOS (hermanos / varios bonos)
+// ═════════════════════════════════════════════════════════════════�
+function _bonoCompartirHtml(ins, canEdit) {
+  if (!canEdit) return '';
+  const id = _inscIdDe(ins);
+  const esLink = !!String(ins.BONO_COMPARTIDO||'').trim();
+  const nombres = bonoNombresPool(ins);
+  const info = (nombres.length>1)
+    ? `<div style="font-size:11px;color:var(--text3);margin-top:6px">🎫 Bolsa compartida: <strong>${esc(nombres.join(' + '))}</strong></div>` : '';
+  if (esLink) {
+    return info + `<div style="margin-top:6px"><button class="btn btn-sm btn-secondary" style="font-size:11px;padding:2px 8px" onclick="_bonoDescompartir('${esc(id)}')">Dejar de compartir</button></div>`;
+  }
+  return info + `<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">
+    <button class="btn btn-sm btn-secondary" style="font-size:11px;padding:2px 8px" onclick="modalCompartirBono('${esc(id)}')">👥 Compartir con hermano/a</button>
+    <button class="btn btn-sm btn-secondary" style="font-size:11px;padding:2px 8px" onclick="_bonoAnadirOtro('${esc(id)}')">➕ Añadir otro bono a la bolsa</button>
+  </div>`;
+}
+function modalCompartirBono(inscId) {
+  const ins = DB.inscripciones.find(i => _inscIdDe(i)===String(inscId));
+  if (!ins) return;
+  const alu = DB.alumnos.find(a => String(a.ID_ALUMNO)===String(ins.ID_ALUMNO));
+  const yaEn = new Set(bonoAlumnosPool(ins));
+  const hermanos = DB.alumnos.filter(a => alu && String(a.ID_CLIENTE)===String(alu.ID_CLIENTE) && !yaEn.has(String(a.ID_ALUMNO)));
+  if (!hermanos.length) { showToast('No hay otros hijos/as de esta familia sin el bono','info'); return; }
+  const alta = String(ins.FECHA_ALTA||'').slice(0,10) || new Date().toISOString().slice(0,10);
+  openModal('Compartir bono con hermano/a',
+    `<p style="font-size:13px;margin-bottom:10px">Bono de <strong>${esc(alu?alu.NOMBRE:'')}</strong>. Los hermanos que marques podrán usarlo en temprana y tardía (cada niño, servicio y día gasta 1 uso). No se les cobra nada.</p>
+     <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:12px">
+       ${hermanos.map(h=>`<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" class="bono-comp-chk" value="${esc(String(h.ID_ALUMNO))}" checked> ${esc((h.NOMBRE+' '+(h.APELLIDOS||'')).trim())}</label>`).join('')}
+     </div>
+     <div class="field"><label>Contar sus asistencias desde</label><input type="date" id="bono-comp-alta" value="${esc(alta)}"></div>`,
+    `<button class="btn btn-secondary" onclick="closeModal()">Cancelar</button>
+     <button class="btn btn-primary" id="bono-comp-btn" onclick="_bonoCompartirGuardar('${esc(String(inscId))}')">Compartir</button>`);
+}
+async function _bonoCompartirGuardar(inscId) {
+  const ins = DB.inscripciones.find(i => _inscIdDe(i)===String(inscId));
+  if (!ins) return;
+  const ids = [...document.querySelectorAll('.bono-comp-chk:checked')].map(c=>c.value);
+  if (!ids.length) { showToast('Marca al menos un hijo/a','error'); return; }
+  const alta = document.getElementById('bono-comp-alta')?.value || new Date().toISOString().slice(0,10);
+  const btn = document.getElementById('bono-comp-btn'); if (btn) { btn.disabled = true; btn.textContent = 'Guardando…'; }
+  const tid = _bonoTitularId(ins);
+  try {
+    for (const aluId of ids) {
+      await writeToSheet('INSCRIPCIONES', {
+        ID_ALUMNO: aluId, ID_ACTIVIDAD: ins.ID_ACTIVIDAD, LINEA: ins.LINEA || '',
+        GRUPO: '', DIAS_SEMANA: ins.DIAS_SEMANA || '', HORARIO: ins.HORARIO || '',
+        TIPO_PRECIO: 'MENSUALIDAD', PRECIO_ACORDADO: '0', DESCUENTO: '0', FORMA_PAGO: '',
+        FECHA_ALTA: alta, ESTADO: 'ACTIVA', BONO_COMPARTIDO: tid, OBSERVACIONES: 'BONO COMPARTIDO',
+      }, null);
+    }
+    await loadAllData();
+    closeModal();
+    showToast('Bono compartido con '+ids.length+' hijo'+(ids.length>1?'s/as':'/a'));
+    const alu = DB.alumnos.find(a => String(a.ID_ALUMNO)===String(ins.ID_ALUMNO));
+    if (alu) modalAlumno(alu);
+  } catch(e) { showToast('Error: '+(e.message||e),'error'); if (btn) { btn.disabled=false; btn.textContent='Compartir'; } }
+}
+async function _bonoDescompartir(inscId) {
+  const ins = DB.inscripciones.find(i => _inscIdDe(i)===String(inscId));
+  if (!ins) return;
+  if (!confirm('¿Dejar de compartir el bono con este alumno/a? Se dará de baja su acceso a la bolsa.')) return;
+  const hoy = new Date().toISOString().slice(0,10);
+  try {
+    await writeToSheet('INSCRIPCIONES', { ESTADO:'BAJA', FECHA_BAJA: hoy }, inscId);
+    await loadAllData();
+    showToast('Bono dejado de compartir');
+    const alu = DB.alumnos.find(a => String(a.ID_ALUMNO)===String(ins.ID_ALUMNO));
+    if (alu) { closeModal(); modalAlumno(alu); }
+  } catch(e) { showToast('Error: '+(e.message||e),'error'); }
+}
+async function _bonoAnadirOtro(inscId) {
+  const ins = DB.inscripciones.find(i => _inscIdDe(i)===String(inscId));
+  if (!ins) return;
+  const act = DB.actividades.find(a => String(a.ID)===String(ins.ID_ACTIVIDAD));
+  const cap = bonoCapacidad(act?.NOMBRE||'');
+  if (!confirm('¿Añadir otro bono de '+cap+' usos a la bolsa de esta familia? Se sumarán '+cap+' usos y tendrá el mismo precio ('+fmtEur(act?.PRECIO||ins.PRECIO_ACORDADO)+'); recuerda crear su pago.')) return;
+  const hoy = new Date().toISOString().slice(0,10);
+  try {
+    await writeToSheet('INSCRIPCIONES', {
+      ID_ALUMNO: ins.ID_ALUMNO, ID_ACTIVIDAD: ins.ID_ACTIVIDAD, LINEA: ins.LINEA || '',
+      GRUPO: '', DIAS_SEMANA: ins.DIAS_SEMANA || '', HORARIO: ins.HORARIO || '',
+      TIPO_PRECIO: ins.TIPO_PRECIO || 'MENSUALIDAD', PRECIO_ACORDADO: String(act?.PRECIO||ins.PRECIO_ACORDADO||'0'),
+      DESCUENTO: '0', FORMA_PAGO: ins.FORMA_PAGO || '', FECHA_ALTA: hoy, ESTADO: 'ACTIVA',
+      BONO_COMPARTIDO: _bonoTitularId(ins), OBSERVACIONES: 'BONO ADICIONAL',
+    }, null);
+    await loadAllData();
+    showToast('Bono añadido a la bolsa (+'+cap+' usos)');
+    const alu = DB.alumnos.find(a => String(a.ID_ALUMNO)===String(ins.ID_ALUMNO));
+    if (alu) { closeModal(); modalAlumno(alu); }
+  } catch(e) { showToast('Error: '+(e.message||e),'error'); }
+}
+
+// ═════════════════════════════════════════════════════════════════�
 //  CORRECCIÓN MANUAL DE BONO EN FICHA
 // ══════════════════════════════════════════════════════════════════════════
 async function _fichaBonoCorregir(inscId, capacidad) {
@@ -4702,7 +4828,7 @@ function _comFamiliasBonoRenovar() {
   const bonoInscs = DB.inscripciones.filter(i => {
     if (String(i.ESTADO||'').toUpperCase() !== 'ACTIVA') return false;
     const act = DB.actividades.find(a=>String(a.ID)===String(i.ID_ACTIVIDAD));
-    return act && sinTildes(act.NOMBRE||'').includes('USOS');
+    return act && sinTildes(act.NOMBRE||'').includes('USOS') && _bonoEsPrincipal(i);
   });
   return bonoInscs.map(ins => {
     const act = DB.actividades.find(a=>String(a.ID)===String(ins.ID_ACTIVIDAD));
@@ -4711,17 +4837,17 @@ function _comFamiliasBonoRenovar() {
     if (_comFiltros.centro && (alu.CENTRO||'').trim() !== _comFiltros.centro) return null;
     const cli = DB.clientes.find(c=>String(c.ID_CLIENTE)===String(alu.ID_CLIENTE));
     if (!cli) return null;
-    const cap  = bonoCapacidad(act.NOMBRE||'');
+    const cap  = bonoCapInsc(ins, act.NOMBRE||'');
     const usos = bonoUsosReales(String(ins.ID_ALUMNO), String(ins.ID_ACTIVIDAD), ins) || bonoUsosCont(ins);
     const rest = cap - usos;
     return {
       cliId: String(cli.ID_CLIENTE),
-      alumnos: [alu],
+      alumnos: bonoAlumnosPool(ins).map(id=>DB.alumnos.find(x=>String(x.ID_ALUMNO)===id)).filter(Boolean),
       nombre:   (cli.NOMBRE+' '+(cli.APELLIDOS||'')).trim(),
       email:    cli.EMAIL||'',
       telefono: cli['TELÉFONO']||cli.TELEFONO||'',
       importe: 0, concepto: '', mes: '', pagoParcial: false,
-      bonoAluNombre: (alu.NOMBRE+' '+(alu.APELLIDOS||'')).trim(),
+      bonoAluNombre: bonoNombresPool(ins).join(' y '),
       bonoActNombre: act.NOMBRE,
       bonoUsos: usos,
       bonoCap:  cap,
@@ -5358,14 +5484,14 @@ function _renderBonoPanelInner() {
   const bonoInscs = DB.inscripciones.filter(i => {
     if (String(i.ESTADO||'').toUpperCase() !== 'ACTIVA') return false;
     const act = DB.actividades.find(a=>String(a.ID)===String(i.ID_ACTIVIDAD));
-    return act && sinTildes(act.NOMBRE||'').includes('USOS');
+    return act && sinTildes(act.NOMBRE||'').includes('USOS') && _bonoEsPrincipal(i);
   });
   if (!bonoInscs.length) return '';
   const rows = bonoInscs.map(ins => {
     const act = DB.actividades.find(a=>String(a.ID)===String(ins.ID_ACTIVIDAD));
     const alu = DB.alumnos.find(a=>String(a.ID_ALUMNO)===String(ins.ID_ALUMNO));
     const cli = alu ? DB.clientes.find(c=>String(c.ID_CLIENTE)===String(alu.ID_CLIENTE)) : null;
-    const cap  = bonoCapacidad(act?.NOMBRE||'');
+    const cap  = bonoCapInsc(ins, act?.NOMBRE||'');
     const aluIdStr2 = String(ins.ID_ALUMNO||'');
     const actIdStr2 = String(ins.ID_ACTIVIDAD||'');
     const usosR = bonoUsosReales(aluIdStr2, actIdStr2, ins);
@@ -5375,7 +5501,7 @@ function _renderBonoPanelInner() {
     const alerta  = !agotado && rest <= 2;
     const color   = agotado ? 'var(--text3)' : alerta ? 'var(--red)' : rest <= 4 ? 'var(--amber)' : 'var(--green)';
     return '<tr'+(agotado?' style="opacity:.6;background:rgba(0,0,0,.03)"':alerta?' style="background:rgba(220,53,69,.06)"':'')+'>'
-      +'<td><strong>'+esc((alu?(alu.NOMBRE+' '+(alu.APELLIDOS||'')).trim():'—'))+'</strong>'
+      +'<td><strong>'+esc(bonoNombresPool(ins).join(' + ')||'—')+'</strong>'+(bonoEsCompartido(ins)?' <span style="font-size:10px;background:#7c3aed;color:#fff;padding:1px 6px;border-radius:8px">compartido</span>':'')
       +(cli?'<br><span style="font-size:11px;color:var(--text3)">'+esc((cli.NOMBRE+' '+(cli.APELLIDOS||'')).trim())+'</span>':'')+'</td>'
       +'<td style="font-size:12px">'+esc(act?.NOMBRE||'—')+'</td>'
       +'<td style="text-align:center">'
@@ -5422,10 +5548,10 @@ function _bonoAvisarWA(inscId) {
   if (!cli) return;
   const tel = String(cli['TELÉFONO']||cli.TELEFONO||'').replace(/\D/g,'');
   if (!tel) { showToast('Esta familia no tiene teléfono registrado','error'); return; }
-  const cap  = bonoCapacidad(act?.NOMBRE||'');
+  const cap  = bonoCapInsc(ins, act?.NOMBRE||'');
   const usos = bonoUsosReales(String(ins.ID_ALUMNO), String(ins.ID_ACTIVIDAD), ins) || bonoUsosCont(ins);
   const rest = cap - usos;
-  const nomAlu = alu ? (alu.NOMBRE+' '+(alu.APELLIDOS||'')).trim() : '';
+  const nomAlu = bonoNombresPool(ins).join(' y ') || (alu ? (alu.NOMBRE+' '+(alu.APELLIDOS||'')).trim() : '');
   const tutor  = (cli.NOMBRE||'').split(' ')[0];
   const estado = rest <= 0
     ? 'está agotado'
@@ -14583,13 +14709,10 @@ async function guardarAsistenciaExtra() {
 
 // Reconstruye OBSERVACIONES de un bono desde las asistencias reales (temprana + tardía)
 function _bonoObsRebuild(insc) {
-  const aluIdStr = String(insc.ID_ALUMNO);
-  const recIds = _actIdsRecogida();
-  const sesiones = (DB.asistenciasExtra||[])
-    .filter(s => recIds.includes(String(s.ID_ACTIVIDAD||'')) &&
-      String(s.ALUMNOS_PRESENTES||'').split(',').map(x=>x.trim()).includes(aluIdStr))
-    .sort((a,b) => String(a.FECHA||'').localeCompare(String(b.FECHA||'')));
-  const entries = sesiones.map(s => String(s.FECHA||'')+':'+String(s.ID_ACTIVIDAD||''));
+  const sesiones = _bonoSesionesPool(String(insc.ID_ALUMNO), String(insc.ID_ACTIVIDAD||''), insc)
+    .sort((a,b) => a.fecha.localeCompare(b.fecha));
+  const compart = bonoEsCompartido(insc);
+  const entries = sesiones.map(x => x.fecha+':'+x.actId+(compart?':'+x.alu:''));
   const usos = sesiones.length;
   const obs = String(insc.OBSERVACIONES||'');
   const restoObs = obs.replace(/USOS:\d+;?\s*/i,'').replace(/FECHAS:[^;]+;?\s*/i,'').trim();
@@ -14604,7 +14727,7 @@ async function modalAuditoriaBonos() {
   const bonoInscs = DB.inscripciones.filter(i => {
     if (String(i.ESTADO||'').toUpperCase() !== 'ACTIVA') return false;
     const a = DB.actividades.find(x => String(x.ID) === String(i.ID_ACTIVIDAD));
-    return a && esBonoUsos(a.NOMBRE||'');
+    return a && esBonoUsos(a.NOMBRE||'') && _bonoEsPrincipal(i);
   });
 
   if (!bonoInscs.length) {
@@ -14617,19 +14740,16 @@ async function modalAuditoriaBonos() {
     const alu  = DB.alumnos.find(a => String(a.ID_ALUMNO) === String(ins.ID_ALUMNO));
     const act  = DB.actividades.find(a => String(a.ID) === String(ins.ID_ACTIVIDAD));
     const aluId = String(ins.ID_ALUMNO);
-    const usosReales = (DB.asistenciasExtra||[]).filter(s =>
-      actTempIds.includes(String(s.ID_ACTIVIDAD||'')) &&
-      String(s.ALUMNOS_PRESENTES||'').split(',').map(x => x.trim()).includes(aluId)
-    ).length;
+    const usosReales = bonoUsosReales(aluId, String(ins.ID_ACTIVIDAD||''), ins);
     const usosGuardados = bonoUsosCont(ins);
-    const cap  = bonoCapacidad(act?.NOMBRE||'');
+    const cap  = bonoCapInsc(ins, act?.NOMBRE||'');
     const diff = usosReales - usosGuardados;
     return { ins, alu, act, usosReales, usosGuardados, cap, diff };
   }).sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff));
 
   const hayDiff = filas.some(f => f.diff !== 0);
   const rows = filas.map((f, idx) => {
-    const nombre = f.alu ? (f.alu.NOMBRE + ' ' + (f.alu.APELLIDOS||'')).trim() : f.ins.ID_ALUMNO;
+    const nombre = bonoNombresPool(f.ins).join(' + ') || (f.alu ? (f.alu.NOMBRE + ' ' + (f.alu.APELLIDOS||'')).trim() : f.ins.ID_ALUMNO);
     const diffColor = f.diff !== 0 ? 'var(--red)' : 'var(--green)';
     const diffLabel = f.diff > 0 ? `+${f.diff} sin registrar`
                     : f.diff < 0 ? `${f.diff} de más`
@@ -14717,21 +14837,24 @@ async function _procesarBonosYBajas(actId, fecha, presentes, checks, prev) {
     if (!insc) continue;
     const inscAct = DB.actividades.find(a => String(a.ID) === String(insc.ID_ACTIVIDAD));
     if (!inscAct || !esBonoUsos(inscAct.NOMBRE||'')) continue;
-    const cap  = bonoCapacidad(inscAct.NOMBRE);
+    const prin = _bonoPrincipal(insc);          // el contador de la bolsa vive en el bono principal
+    const compartido = bonoEsCompartido(insc);
+    const cap  = bonoCapInsc(insc, inscAct.NOMBRE);
     // Usar asistencias reales filtradas desde FECHA_ALTA del bono (evita contar época de cuota mensual)
-    const usos = bonoUsosReales(aluId, String(insc.ID_ACTIVIDAD||''), insc) || bonoUsosCont(insc);
+    const usos = bonoUsosReales(aluId, String(insc.ID_ACTIVIDAD||''), insc) || bonoUsosCont(prin);
     if (usos >= cap) {
       showToast(`Bono agotado — ${DB.alumnos.find(a=>String(a.ID_ALUMNO)===aluId)?.NOMBRE||aluId}`, 'warn');
       continue;
     }
-    if (bonoFechasRaw(insc).includes(fecha+':'+actId)) continue;
-    const inscId = insc.ID_INSCRIPCION || insc.ID;
+    const rawF = bonoFechasRaw(prin);
+    if (rawF.includes(fecha+':'+actId+':'+aluId) || (!compartido && rawF.includes(fecha+':'+actId))) continue;
+    const inscId = prin.ID_INSCRIPCION || prin.ID;
     if (!inscId) { showToast('⚠ No se pudo descontar bono: falta ID de inscripción', 'warn'); continue; }
-    const nuevaObs = bonoObsActualizada(insc, usos + 1, fecha, actId);
+    const nuevaObs = bonoObsActualizada(prin, usos + 1, fecha, compartido ? actId+':'+aluId : actId);
     const aluNombre = DB.alumnos.find(a=>String(a.ID_ALUMNO)===aluId)?.NOMBRE||aluId;
     try {
       await writeToSheet('INSCRIPCIONES', {OBSERVACIONES:nuevaObs}, inscId);
-      insc.OBSERVACIONES = nuevaObs;
+      prin.OBSERVACIONES = nuevaObs;
       const restantes = cap - (usos+1);
       if (restantes <= 2)
         showToast(`⚠ Bono: quedan ${restantes} uso${restantes===1?'':'s'} — ${aluNombre}`, 'warn');
@@ -17794,8 +17917,9 @@ function portalFamilia() {
             DB.inscripciones.filter(i=>alumnoIds2.has(String(i.ID_ALUMNO||''))&&String(i.ESTADO||'').toUpperCase()==='ACTIVA').forEach(i=>{
               const act = DB.actividades.find(a=>String(a.ID||'')===String(i.ID_ACTIVIDAD||''));
               if (!act || !sinTildes(act.NOMBRE||'').toUpperCase().includes('USOS')) return;
+              if (!_bonoEsPrincipal(i)) return;
               const alu   = misAlumnos.find(a=>String(a.ID_ALUMNO||a.ID||'')===String(i.ID_ALUMNO||''));
-              const cap   = bonoCapacidad(act.NOMBRE);
+              const cap   = bonoCapInsc(i, act.NOMBRE);
               const aluIdP = String(i.ID_ALUMNO||'');
               const actIdP = String(i.ID_ACTIVIDAD||'');
               const usosR2 = bonoUsosReales(aluIdP, actIdP, i);
@@ -17806,7 +17930,7 @@ function portalFamilia() {
               const fmtD  = d=>{const p=d.split('-');return p.length===3?p[2].replace(/^0/,'')+'/'+p[1].replace(/^0/,''):d;};
               const fds   = bonoFechasReales(aluIdP, actIdP, i).slice(-10).reverse();
               const fdHtml= fds.length?fds.map(d=>`<span style="font-size:11px;background:var(--bg2);padding:2px 7px;border-radius:8px;border:1px solid var(--border2)">${fmtD(d)}</span>`).join(' '):'<span style="font-size:12px;color:var(--text3)">Sin asistencias registradas aún</span>';
-              const aluNom=(alu?alu.NOMBRE+' '+(alu.APELLIDOS||''):'').trim();
+              const aluNom=bonoEsCompartido(i) ? bonoNombresPool(i).join(' y ') : (alu?alu.NOMBRE+' '+(alu.APELLIDOS||''):'').trim();
               bonos.push(`<div style="padding:10px 0;border-bottom:1px solid var(--border2)">
                 <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
                   <div>
