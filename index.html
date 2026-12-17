@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>SM Academia — Sistema 360°</title>
-<meta name="app-version" content="2.4.10-20261217">
+<meta name="app-version" content="2.4.11-20261217">
 <script>
 // Eliminar service workers heredados y limpiar caché antigua
 if ('serviceWorker' in navigator) {
@@ -1509,6 +1509,15 @@ function diasUsoMedioMes(aluId, mesKey, excluirFecha) {
     if (esActAtlantida(DB.actividades.find(a => String(a.ID) === String(s.ID_ACTIVIDAD)))) fechas.add(f);
   }
   return [...fechas].sort();
+}
+
+// Un bono (10 usos…) es una compra puntual en cualquier centro: nunca entra en la mensualidad
+function _esBonoAct(act) {
+  return !!act && (String(act.ES_PACK||'').toUpperCase().startsWith('S') || esBonoUsos(act.NOMBRE||''));
+}
+// Inscripciones no recurrentes (bonos y pagos únicos: días sueltos, campus…): no se generan cada mes
+function _esPuntualIns(ins, act) {
+  return _esBonoAct(act) || String(ins.TIPO_PRECIO||'').toUpperCase().startsWith('PAGO');
 }
 
 // El bono 10 usos de Atlántida no se ofrece a las familias de media jornada
@@ -5435,6 +5444,7 @@ function _gmPreview() {
   const actIdsSet = new Set(actsOk.map(a=>String(a.ID)));
   const inscsRel = DB.inscripciones.filter(i =>
     actIdsSet.has(String(i.ID_ACTIVIDAD)) && String(i.ESTADO||'').toUpperCase()==='ACTIVA'
+    && !_esPuntualIns(i, DB.actividades.find(a => String(a.ID) === String(i.ID_ACTIVIDAD)))
   );
   const byCliente = {};
   for (const ins of inscsRel) {
@@ -8871,7 +8881,7 @@ function analisisIngresos() {
       if (String(i.ESTADO||'').toUpperCase() !== 'ACTIVA') continue;
       const act = DB.actividades.find(a => String(a.ID) === String(i.ID_ACTIVIDAD));
       if (act && String(act.ACTIVA||'S').toUpperCase().startsWith('N')) continue; // actividad desactivada
-      if (_esBonoAtlantida(act)) continue;                                        // bono puntual de Atlántida
+      if (_esPuntualIns(i, act)) continue;                                        // bonos y pagos únicos no son recurrentes
       (porAlu[String(i.ID_ALUMNO)] = porAlu[String(i.ID_ALUMNO)] || []).push({ i, act, nom: sinTildes(act?.NOMBRE||'') });
     }
     const precio = ({i, act}) => {

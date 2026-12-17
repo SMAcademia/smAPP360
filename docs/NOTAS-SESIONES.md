@@ -19,6 +19,14 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 
 ---
 
+## 2026-12-17 (6) · chat Code — Bonos y pagos únicos fuera de «Generar masivo»
+
+**Hecho**
+- «Generar masivo» incluía el **BONO 10 USOS de Escaleritas** (solo excluía el de Atlántida) y también días sueltos. Ahora **ningún bono ni inscripción de pago único** (TIPO_PRECIO PAGO_ÚNICO: bonos, días sueltos, campus) entra en la mensualidad, en ningún centro; tampoco en la proyección de Análisis. Un alumno con bono + temprana paga solo la temprana; con bono solo, no se genera pago.
+- Datos: los pagos pendientes de bono creados hoy por esa causa (PAGOS 191, alumno 30 El Hadji Ndiaye; 196, alumno 48 Carlos Acosta Curbelo) se han marcado **ANULADO** (no borrados). Nada más se ha tocado en PAGOS.
+
+---
+
 ## 2026-12-17 (5) · chat Code — Generar masivo: selección y botón roto
 
 **Hecho**
