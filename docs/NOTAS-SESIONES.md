@@ -19,6 +19,15 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 
 ---
 
+## 2026-12-17 (3) · chat Code — Generar pagos masivo con todas las reglas de precio
+
+**Hecho**
+- «Generar masivo» aplicaba el pack de recogidas de 50 € a todos los centros y no conocía los packs de Atlántida (el pack completo salía a 75 €). Ahora sigue las mismas reglas que Comunicación: bono + recogida → solo el bono; **packs de Atlántida** (Completo 70, Conciliación 50, Fútbol+Tardía 45); pack de recogidas 50 € fuera de Atlántida; resto de actividades a su precio con su descuento; familias de media jornada a la mitad.
+- Dto. de hermanos (10 %): nunca sobre un pack, bono ni media jornada; se aplica a partir del 2.º hermano **sin pack** (antes un bono o pack en cualquier hermano lo bloqueaba para toda la familia). La vista previa muestra el nombre del pack.
+- Atlántida temprana + fútbol = 27 + 25 = 52 € (sin pack), confirmado por Samy.
+
+---
+
 ## 2026-12-17 (2) · chat Code — Banco: reconocer cobros ya registrados y no duplicar el histórico
 
 **Hecho**

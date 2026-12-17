@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>SM Academia — Sistema 360°</title>
-<meta name="app-version" content="2.4.6-20261217">
+<meta name="app-version" content="2.4.7-20261217">
 <script>
 // Eliminar service workers heredados y limpiar caché antigua
 if ('serviceWorker' in navigator) {
@@ -5472,48 +5472,62 @@ function _gmPreview() {
           raw += p;
           post += esActAtlantida(act) ? p/2 : p*(1 - (parseFloat(ins.DESCUENTO||0)||0)/100);
         }
-        return { aluId, billable: sinBono, hasBono: true, raw, post, medio: true };
+        return { aluId, billable: sinBono, esPack: true, raw, post, medio: true };
       }
       const _esPack = x => String(x.act?.ES_PACK||'').toUpperCase().startsWith('S') || /bono/i.test(sinTildes(x.act?.NOMBRE||''));
       const bonoX  = aluIns.find(_esPack);
+      const precioIns = ({ins,act}) => {
+        const p = parseFloat(ins.PRECIO_ACORDADO||act.PRECIO||0) || 0;
+        const d = (parseFloat(ins.DESCUENTO||0) || 0) / 100;
+        return { raw: p, post: p*(1-d) };
+      };
+      const sumar = lista => lista.reduce((t,x) => { const r = precioIns(x); return { raw: t.raw + r.raw, post: t.post + r.post }; }, { raw: 0, post: 0 });
+      const esRec = x => /recogida/i.test(sinTildes(x.act.NOMBRE||''));
 
-      // Pack virtual: alumno con AMBAS recogidas (temprana + tardía) → 50€ total, bloquea dto. hermano
-      const recIns  = aluIns.filter(x=>/recogida/i.test(sinTildes(x.act.NOMBRE||'')));
-      const hasTemp = recIns.some(x=>/temprana/i.test(sinTildes(x.act.NOMBRE||'')));
-      const hasTard = recIns.some(x=>/tard/i.test(sinTildes(x.act.NOMBRE||'')));
-      const virtualPackRec = !bonoX && hasTemp && hasTard;
+      // 1) Bono + recogida: se cobra solo el bono
+      if (bonoX && aluIns.some(esRec)) {
+        const r = sumar([bonoX]);
+        return { aluId, billable: [bonoX], esPack: true, raw: r.raw, post: r.post };
+      }
+
+      // 2) Packs de CEIP Atlántida (precio fijo): Completo 70, Conciliación 50, Fútbol+Tardía 45.
+      //    El resto de actividades de otros centros se cobra aparte.
+      const atlIns = aluIns.filter(x => esActAtlantida(x.act) && !_esPack(x));
+      const noAtl  = aluIns.filter(x => !atlIns.includes(x));
+      const atlPack = atlIns.length ? _atlPack(atlIns) : null;
+      if (atlPack) {
+        const r = sumar(noAtl);
+        return { aluId, billable: [...atlIns, ...noAtl], esPack: true, packNombre: atlPack.nombre,
+                 raw: atlPack.precio + r.raw, post: atlPack.precio + r.post };
+      }
+
+      // 3) Pack virtual de recogidas (temprana + tardía fuera de Atlántida) = 50 €
+      const recIns  = noAtl.filter(esRec);
+      const virtualPackRec = !bonoX && recIns.some(x=>/temprana/i.test(sinTildes(x.act.NOMBRE||''))) && recIns.some(x=>/tard/i.test(sinTildes(x.act.NOMBRE||'')));
       if (virtualPackRec) {
-        const noRec = aluIns.filter(x=>!/recogida/i.test(sinTildes(x.act.NOMBRE||'')));
-        let raw = 50, post = 50;
-        for (const {ins,act} of noRec) {
-          const p = parseFloat(ins.PRECIO_ACORDADO||act.PRECIO||0);
-          const d = parseFloat(ins.DESCUENTO||0)/100;
-          raw += p; post += p*(1-d);
-        }
-        return { aluId, billable: [...recIns, ...noRec], hasBono: true, raw, post };
+        const resto = [...noAtl.filter(x => !esRec(x)), ...atlIns];
+        const r = sumar(resto);
+        return { aluId, billable: [...recIns, ...resto], esPack: true, packNombre: 'Pack recogidas', raw: 50 + r.raw, post: 50 + r.post };
       }
 
-      const hayRec = aluIns.some(x=>/recogida/i.test(sinTildes(x.act.NOMBRE||'')));
-      const billable = bonoX && hayRec ? [bonoX] : aluIns;
-      let raw = 0, post = 0;
-      for (const {ins,act} of billable) {
-        const p = parseFloat(ins.PRECIO_ACORDADO||act.PRECIO||0);
-        const d = parseFloat(ins.DESCUENTO||0)/100;
-        raw += p; post += p*(1-d);
-      }
-      return { aluId, billable, hasBono: !!bonoX, raw, post };
+      // 4) Sin pack: cada actividad a su precio con su descuento
+      const r = sumar(aluIns);
+      return { aluId, billable: aluIns, esPack: !!bonoX, raw: r.raw, post: r.post };
     });
+    // Dto. de hermanos (10 %): nunca sobre un pack, bono ni media jornada; el 2.º hermano sin pack en adelante
     perAlu.sort((a,b)=>b.post-a.post);
-    const anyHasBono = perAlu.some(x=>x.hasBono);
-    perAlu.forEach(({aluId,billable,hasBono,raw,post,medio},idx) => {
+    let rangoSinPack = 0;
+    perAlu.forEach(x => { x.hermPct = (!x.esPack && !x.medio && rangoSinPack++ > 0) ? 0.10 : 0; });
+    perAlu.forEach(({aluId,billable,esPack,raw,post,medio,packNombre,hermPct},idx) => {
       if (aluConPago.has(aluId)) return; // ya tiene pago este mes
-      const hermPct  = (!anyHasBono && idx > 0) ? 0.10 : 0;
+
       const final    = post*(1-hermPct);
       if (!final || final <= 0) return;
       const descEur  = raw-final;
       const subvIds  = new Set((DB.actividades||[]).filter(a=>String(a.SUBVENCIONADA||'').toUpperCase().startsWith('S')).map(a=>String(a.ID||'')));
       const visActs  = billable.filter(x => !subvIds.has(String(x.act.ID||'')));
-      const servicios= (visActs.length ? visActs : billable).map(x=>fmtActNombre(x.act)).join(' + ') + (medio ? ' · ½ mes' : '');
+      const listaServ = (visActs.length ? visActs : billable).map(x=>fmtActNombre(x.act)).join(' + ');
+      const servicios= (packNombre ? packNombre + ' (' + listaServ + ')' : listaServ) + (medio ? ' · ½ mes' : '');
       const insId    = billable[0]?.ins?.ID_INSCRIPCION||billable[0]?.ins?.ID||'';
       const linea    = billable[0]?.act?.LINEA||'';
       const alu      = DB.alumnos.find(a=>String(a.ID_ALUMNO)===aluId);
@@ -5521,7 +5535,7 @@ function _gmPreview() {
       preview.push({
         familia: (cli.NOMBRE+' '+(cli.APELLIDOS||'')).trim(),
         alumno:  alu ? (alu.NOMBRE+' '+(alu.APELLIDOS||'')).trim() : aluId,
-        servicios, total: final, hermano: idx > 0
+        servicios, total: final, hermano: hermPct > 0
       });
     });
   }
