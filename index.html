@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>SM Academia — Sistema 360°</title>
-<meta name="app-version" content="2.4.11-20261217">
+<meta name="app-version" content="2.5.0-20261217">
 <script>
 // Eliminar service workers heredados y limpiar caché antigua
 if ('serviceWorker' in navigator) {
@@ -734,6 +734,62 @@ setInterval(queueFlush, 120000);
 // ══════════════════════════════════════════════════════════════════════════
 //  CARGA DE DATOS
 // ══════════════════════════════════════════════════════════════════════════
+// ── Detección de duplicados (clientes y alumnos) ───────────────────────────────
+// Compara nombre y apellidos (sin tildes ni orden), correo (también «casi igual» y gmail con puntos),
+// y teléfono (últimos 9 dígitos), para no crear de nuevo a una familia ya registrada.
+function _nomTokens(s) {
+  return sinTildes(String(s||'')).toLowerCase().replace(/[^a-z0-9ñ ]/g, ' ').split(/\s+/).filter(t => t.length > 1);
+}
+function _tel9(s) { const d = String(s||'').replace(/\D/g, ''); return d.length >= 9 ? d.slice(-9) : ''; }
+function _emailClave(e) {
+  const m = String(e||'').toLowerCase().trim().match(/^([^@]+)@(.+)$/);
+  if (!m) return null;
+  let local = m[1], dom = m[2];
+  if (dom === 'gmail.com' || dom === 'googlemail.com') { local = local.split('+')[0].replace(/\./g, ''); dom = 'gmail.com'; }
+  return { local, dom };
+}
+function _distEdit(a, b) {
+  if (a === b) return 0;
+  if (Math.abs(a.length - b.length) > 3) return 9;
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
+    d[i][j] = Math.min(d[i-1][j] + 1, d[i][j-1] + 1, d[i-1][j-1] + (a[i-1] === b[j-1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+function _mismoNombre(ta, tb) {
+  if (!ta.length || !tb.length) return 0;
+  const A = new Set(ta), B = new Set(tb);
+  const comunes = [...A].filter(t => B.has(t)).length;
+  return comunes / Math.max(A.size, B.size);
+}
+// Devuelve los clientes que podrían ser la misma familia, de más a menos probable
+function buscarClientesSimilares({ nombre, apellidos, email, tel }) {
+  const tn = _nomTokens((nombre||'') + ' ' + (apellidos||''));
+  const ek = _emailClave(email), t9 = _tel9(tel);
+  const out = [];
+  for (const c of DB.clientes) {
+    const motivos = []; let score = 0;
+    const cek = _emailClave(c.EMAIL);
+    if (ek && cek) {
+      if (ek.local === cek.local && ek.dom === cek.dom) { score = Math.max(score, 100); motivos.push('mismo correo'); }
+      else if (ek.dom === cek.dom && _distEdit(ek.local, cek.local) <= 2 && ek.local.length > 5) { score = Math.max(score, 80); motivos.push('correo casi igual'); }
+    }
+    if (t9 && _tel9(c['TELÉFONO'] || c.TELEFONO) === t9) { score = Math.max(score, 90); motivos.push('mismo teléfono'); }
+    const sim = _mismoNombre(tn, _nomTokens((c.NOMBRE||'') + ' ' + (c.APELLIDOS||'')));
+    if (sim >= 0.99 && tn.length >= 2) { score = Math.max(score, 70); motivos.push('mismo nombre y apellidos'); }
+    else if (sim >= 0.7 && tn.length >= 2) { score = Math.max(score, 60); motivos.push('nombre parecido'); }
+    if (motivos.length > 1) score = Math.min(100, score + 5 * (motivos.length - 1));
+    if (score >= 60) out.push({ cli: c, score, motivos });
+  }
+  return out.sort((a, b) => b.score - a.score);
+}
+// Alumno ya existente en esa familia con el mismo nombre
+function buscarAlumnoSimilar(cliId, nombre, apellidos) {
+  const tn = _nomTokens((nombre||'') + ' ' + (apellidos||''));
+  return DB.alumnos.find(a => String(a.ID_CLIENTE) === String(cliId) && _mismoNombre(tn, _nomTokens((a.NOMBRE||'') + ' ' + (a.APELLIDOS||''))) >= 0.99) || null;
+}
+
 // Rellena los alias de una fila de PREINSCRIPCIONES sin perder las columnas originales
 function _normPreinsc(r) {
   const pick = (...v) => { const x = v.find(y => y !== undefined && y !== null && y !== ''); return x === undefined ? '' : x; };
@@ -2011,6 +2067,13 @@ function guardarCliente(id) {
   const email  = document.getElementById('c-email').value.trim().toLowerCase();
   if (!nombre || !email) { showToast('Nombre y email son obligatorios','error'); return; }
 
+  // Alta nueva: avisar si ya hay una familia con el mismo correo o teléfono (o muy parecido)
+  if (!id) {
+    const par = buscarClientesSimilares({ nombre, apellidos: document.getElementById('c-apellidos').value, email, tel: document.getElementById('c-telefono').value });
+    if (par.some(k => k.score >= 80) &&
+        !confirm('Ya existe un cliente parecido:\n' + par.filter(k => k.score >= 80).slice(0,3).map(k => '• ' + (k.cli.NOMBRE + ' ' + (k.cli.APELLIDOS||'')).trim() + ' — ' + k.cli.EMAIL + ' (' + k.motivos.join(', ') + ')').join('\n') + '\n\n¿Crear un cliente nuevo de todos modos?')) return;
+  }
+
   const row = {
     NOMBRE:     nombre,
     APELLIDOS:  document.getElementById('c-apellidos').value.trim(),
@@ -2830,16 +2893,25 @@ function confirmarPreinsc(id) {
   const p = DB.preinscripciones.find(x => String(x.ID) === String(id));
   if (!p) return;
 
-  // Comprobar si ya existe cliente con ese email
-  const cliExiste = DB.clientes.find(c =>
-    String(c.EMAIL||'').toLowerCase() === String(p.EMAIL_TUTOR||'').toLowerCase()
-  );
+  // Posibles clientes ya registrados (nombre, correo parecido, teléfono…)
+  const candidatos = buscarClientesSimilares({ nombre: p.NOMBRE_TUTOR, apellidos: p.APELLIDOS_TUTOR, email: p.EMAIL_TUTOR, tel: p['TELÉFONO_TUTOR'] });
+  const mejor = candidatos[0] && candidatos[0].score >= 80 ? candidatos[0] : null;
 
   openModal('Confirmar preinscripción — ' + id, `
     <p style="margin-bottom:16px;color:var(--text3);font-size:13px">
       Se creará el cliente y el alumno si no existen ya, y la preinscripción pasará a <strong>CONFIRMADA</strong>.
     </p>
-    ${cliExiste ? `<div class="badge badge-amber" style="margin-bottom:12px">⚠️ El cliente ya existe: ${esc(cliExiste.NOMBRE+' '+( cliExiste.APELLIDOS||''))} (${cliExiste.EMAIL})</div><br>` : ''}
+    ${candidatos.length ? `<div style="border:1px solid var(--amber);border-radius:8px;padding:10px 12px;margin-bottom:14px;background:var(--bg2)">
+      <div style="font-weight:700;font-size:13px;margin-bottom:6px">⚠️ Esta familia podría estar ya registrada</div>
+      ${candidatos.slice(0,4).map((k, i) => {
+        const hijos = DB.alumnos.filter(a => String(a.ID_CLIENTE) === String(k.cli.ID_CLIENTE)).map(a => (a.NOMBRE||'').split(' ')[0]).join(', ');
+        return `<label style="display:flex;gap:8px;align-items:flex-start;font-size:12px;margin:5px 0;cursor:pointer">
+          <input type="radio" name="cp-cli-sel" value="${esc(String(k.cli.ID_CLIENTE))}" ${mejor && i === 0 ? 'checked' : ''} style="margin-top:2px">
+          <span><strong>Usar este cliente:</strong> ${esc((k.cli.NOMBRE||'')+' '+(k.cli.APELLIDOS||''))} · ${esc(k.cli.EMAIL||'—')} · ${esc(k.cli['TELÉFONO']||'—')}
+          <span style="color:var(--text3)">(${esc(k.motivos.join(', '))}${hijos ? ' · hijos: ' + esc(hijos) : ''})</span></span></label>`; }).join('')}
+      <label style="display:flex;gap:8px;align-items:center;font-size:12px;margin:5px 0;cursor:pointer">
+        <input type="radio" name="cp-cli-sel" value="" ${mejor ? '' : 'checked'}> <span><strong>Crear un cliente nuevo</strong> (no es la misma familia)</span></label>
+    </div>` : ''}
     <div class="form-grid">
       <div class="field"><label>Nombre tutor</label><input id="cp-nomb" class="upper" value="${esc(p.NOMBRE_TUTOR||'')}"></div>
       <div class="field"><label>Apellidos tutor</label><input id="cp-ape" class="upper" value="${esc(p.APELLIDOS_TUTOR||'')}"></div>
@@ -2856,7 +2928,7 @@ function confirmarPreinsc(id) {
         </select></div>
     </div>`,
     `<button class="btn btn-secondary" onclick="closeModal()">Cancelar</button>
-     <button class="btn btn-primary" onclick="ejecutarConfirmacion('${id}',${cliExiste?`'${cliExiste.ID_CLIENTE}'`:'null'})">Confirmar</button>`
+     <button class="btn btn-primary" onclick="ejecutarConfirmacion('${id}', document.querySelector('input[name=cp-cli-sel]:checked')?.value || null)">Confirmar</button>`
   );
   ['cp-nomb','cp-ape','cp-alu-n','cp-alu-a'].forEach(id2 => {
     const el = document.getElementById(id2);
@@ -2890,6 +2962,7 @@ function ejecutarConfirmacion(preinscId, cliIdExistente) {
       });
 
   let nuevoAluId = null;
+  let aluReutilizado = false;
 
   let _preinfnac = '';
   const _cliDataDirecto = { NOMBRE: nombre, APELLIDOS: document.getElementById('cp-ape').value.trim(), EMAIL: email };
@@ -2897,6 +2970,9 @@ function ejecutarConfirmacion(preinscId, cliIdExistente) {
   crearCliente.then(res => {
     const cliId = res.id || cliIdExistente;
     _preinfnac = document.getElementById('cp-fnac').value;
+    // Si el alumno ya está en esa familia, se reutiliza en lugar de crearlo otra vez
+    const aluYa = cliIdExistente ? buscarAlumnoSimilar(cliId, aluNom, document.getElementById('cp-alu-a').value.trim()) : null;
+    if (aluYa) return { id: aluYa.ID_ALUMNO, _reutilizado: true };
     return writeToSheet('ALUMNOS', {
       NOMBRE:    aluNom,
       APELLIDOS: document.getElementById('cp-alu-a').value.trim(),
@@ -2908,6 +2984,7 @@ function ejecutarConfirmacion(preinscId, cliIdExistente) {
     });
   }).then(aluRes => {
     nuevoAluId = aluRes.id;
+    aluReutilizado = !!aluRes._reutilizado;
     // Usar datos directos del cliente para nuevos; para existentes, buscar en DB
     const cliRef = cliIdExistente ? cliIdExistente : _cliDataDirecto;
     _autoCrearAccesoFamilia(cliRef, _preinfnac);
@@ -2929,7 +3006,7 @@ function ejecutarConfirmacion(preinscId, cliIdExistente) {
         const n = sinTildes(a.NOMBRE||'').toLowerCase().trim();
         return n && opcionesInt.some(o => n.includes(o) || o.includes(n));
       });
-      showToast('✅ Alumno creado. Completa la inscripción y guarda.');
+      showToast(aluReutilizado ? '✅ Alumno ya existente: completa la inscripción y guarda.' : '✅ Alumno creado. Completa la inscripción y guarda.');
       modalInscripcion({ ID_ALUMNO: nuevoAluId, ID_ACTIVIDAD: actMatch?.ID || '' });
     });
   }).catch(err => {
@@ -3886,8 +3963,9 @@ async function guardarRegistroCompleto() {
       const cliNombre = document.getElementById('rc-cn-nombre')?.value.trim();
       const cliEmail  = (document.getElementById('rc-cn-email')?.value.trim()||'').toLowerCase();
       if (!cliNombre || !cliEmail) throw new Error('Nombre y email del cliente son obligatorios');
-      if (DB.clientes.find(c => (c.EMAIL||'').toLowerCase() === cliEmail))
-        throw new Error('Ya existe un cliente con ese email (' + cliEmail + ')');
+      const parecidos = buscarClientesSimilares({ nombre: cliNombre, apellidos: document.getElementById('rc-cn-apellidos')?.value, email: cliEmail, tel: document.getElementById('rc-cn-tel')?.value });
+      if (parecidos.some(k => k.score >= 80))
+        throw new Error('Ya existe un cliente parecido: ' + (parecidos[0].cli.NOMBRE + ' ' + (parecidos[0].cli.APELLIDOS||'')).trim() + ' (' + parecidos[0].motivos.join(', ') + '). Elige «Cliente existente».');
       setStatus('Creando cliente…');
       await writeToSheet('CLIENTES', {
         NOMBRE:     cliNombre,
