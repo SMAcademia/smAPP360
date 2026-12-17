@@ -19,6 +19,15 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 
 ---
 
+## 2026-12-17 · chat Code — Excel de BBVA: conceptos y signo
+
+**Hecho**
+- Banco, importar Excel «Últimos movimientos» de BBVA: la app solo leía la columna «Concepto» (que trae el tipo: «Bizum») y no el detalle, que viene en «Movimiento» y «Observaciones». Ahora se une tipo + detalle (+ observaciones si añaden algo, sin números de tarjeta ni referencias técnicas), con lo que el emparejamiento por nombre funciona también con el Excel. Las transferencias traen además el texto del pagador («Alumno: …»).
+- Los cargos que vienen en positivo (p. ej. «Pago con tarjeta») se pasan a negativo por el tipo de movimiento.
+- Probado con el extracto del 17-dic: 62 movimientos, 1 gasto, 7 sin concepto a identificar.
+
+---
+
 ## 2026-12-15 (5) · chat Code — Revisión del estado
 
 **Hecho**

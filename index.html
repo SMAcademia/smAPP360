@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>SM Academia — Sistema 360°</title>
-<meta name="app-version" content="2.4.4-20261215">
+<meta name="app-version" content="2.4.5-20261217">
 <script>
 // Eliminar service workers heredados y limpiar caché antigua
 if ('serviceWorker' in navigator) {
@@ -7820,9 +7820,10 @@ function _parseBBVA(rows) {
   const iFecha  = headers.findIndex(h =>
     h.includes('fecha') || h.includes('f. oper') || h.includes('f.oper') || h === 'date'
   );
-  const iDesc   = headers.findIndex(h =>
-    h.includes('concepto') || h.includes('descripci') || h.includes('movimiento') || h.includes('observaci')
-  );
+  // El Excel de BBVA trae el tipo en «Concepto» (Bizum…) y el detalle en «Movimiento» / «Observaciones»
+  const iDesc   = headers.findIndex(h => h.includes('concepto') || h.includes('descripci'));
+  const iMov    = headers.findIndex(h => h.includes('movimiento'));
+  const iObs    = headers.findIndex(h => h.includes('observaci'));
   const iImporte= headers.findIndex(h =>
     (h.includes('importe') || h === 'amount' || h === 'cargo' || h === 'abono') &&
     !h.includes('saldo') && !h.includes('disponib') && !h.includes('retenci')
@@ -7848,7 +7849,23 @@ function _parseBBVA(rows) {
         fecha = m ? `${m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}` : fs;
       }
     }
-    const concepto = iDesc >= 0 ? String(r[iDesc]||'').trim() : '';
+    // Concepto completo = tipo + detalle (+ observaciones si añaden algo); sin números de tarjeta ni referencias técnicas
+    const partes = [];
+    [iDesc, iMov, iObs].filter((v, k, a) => v >= 0 && a.indexOf(v) === k).forEach(idx => {
+      let t = String(r[idx]||'').replace(/\s+/g, ' ').replace(/\b\d{12,}\b/g, '').trim();
+      if (!t || /^liq\.?\s*op/i.test(t) || /^[\d\s]+$/.test(t)) return;
+      const tl = t.toLowerCase();
+      if (partes.some(x => x.toLowerCase().includes(tl) || tl.includes(x.toLowerCase()))) {
+        // misma información con otra capitalización: quedarse con la más larga
+        const k = partes.findIndex(x => x.toLowerCase().includes(tl) || tl.includes(x.toLowerCase()));
+        if (t.length > partes[k].length) partes[k] = t;
+        return;
+      }
+      partes.push(t);
+    });
+    const concepto = partes.join(' ');
+    // Algunos Excel traen los cargos en positivo: se deducen por el tipo de movimiento
+    if (importe > 0 && /pago con tarjeta|pago tarjeta|compra|adeudo|recibo|cargo|comisi|retirada|reintegro|transferencia emitida|bizum enviado|env[ií]o/i.test(concepto)) importe = -importe;
     const cat = _bancoCatAuto(concepto, importe > 0);
     movs.push({ fecha, concepto, importe, cat });
   }
