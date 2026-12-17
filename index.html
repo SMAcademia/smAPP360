@@ -5612,7 +5612,8 @@ function _gmPreview() {
     // Dto. de hermanos (10 %): nunca sobre un pack, bono ni media jornada; el 2.º hermano sin pack en adelante
     perAlu.sort((a,b)=>b.post-a.post);
     let rangoSinPack = 0;
-    perAlu.forEach(x => { x.hermPct = (!x.esPack && !x.medio && rangoSinPack++ > 0) ? 0.10 : 0; });
+    // Si la inscripción ya lleva un descuento guardado (p. ej. el 10 % de 2.º hermano marcado al inscribir), no se suma otro encima
+    perAlu.forEach(x => { const yaDesc = (x.raw - x.post) > 0.005; x.hermPct = (!x.esPack && !x.medio && rangoSinPack++ > 0 && !yaDesc) ? 0.10 : 0; });
     perAlu.forEach(({aluId,billable,esPack,raw,post,medio,packNombre,hermPct},idx) => {
       if (aluConPago.has(aluId)) return; // ya tiene pago este mes
 
