@@ -4393,7 +4393,7 @@ function _renderCom() {
   const cols = cfg.needsFinanciero ? 5 : 3;
   const rows = familias.map(f => {
     const tel = String(f.telefono||'').replace(/\D/g,'');
-    const wa  = tel ? 'https://wa.me/'+(tel.length===9?'34'+tel:tel)+'?text='+encodeURIComponent(_comGetMsg(f)) : '';
+    const wa  = tel ? 'https://api.whatsapp.com/send?phone='+(tel.length===9?'34'+tel:tel)+'&text='+encodeURIComponent(_comGetMsg(f)) : '';
     const emailHref = f.email
       ? 'mailto:'+encodeURIComponent(f.email)+'?subject='+encodeURIComponent(emailSubject)+'&body='+encodeURIComponent(_comMsgEmail(f))
       : '';
@@ -4511,7 +4511,7 @@ function _renderContactosAmpaInner() {
     const tel = String(p.TELEFONO||p.TELEFONO1||'').replace(/\D/g,'');
     const email = String(p.EMAIL||'').trim();
     const msg = _notaAmpa || ('Hola '+((p.NOMBRE||'').split(' ')[0])+'! 👋\n\n');
-    const wa  = tel ? 'https://wa.me/'+(tel.length===9?'34'+tel:tel)+'?text='+encodeURIComponent(msg) : '';
+    const wa  = tel ? 'https://api.whatsapp.com/send?phone='+(tel.length===9?'34'+tel:tel)+'&text='+encodeURIComponent(msg) : '';
     const mailHref = email ? 'mailto:'+encodeURIComponent(email)+'?subject='+encodeURIComponent('SM Academia')+'&body='+encodeURIComponent(msg) : '';
     return '<tr>'
       +'<td><strong>'+esc(nombre)+'</strong>'+(email?'<br><span style="font-size:11px;color:var(--text3)">'+esc(email)+'</span>':'')+'</td>'
@@ -4601,7 +4601,7 @@ function _comSelTableHtml(sel) {
   return sel.map(f => {
     const msg = _comGetMsgManual(f);
     const tel = String(f.telefono || '').replace(/\D/g, '');
-    const wa  = tel ? 'https://wa.me/' + (tel.length === 9 ? '34' + tel : tel) + '?text=' + encodeURIComponent(msg) : '';
+    const wa  = tel ? 'https://api.whatsapp.com/send?phone=' + (tel.length === 9 ? '34' + tel : tel) + '&text=' + encodeURIComponent(msg) : '';
     const mailHref = f.email
       ? 'mailto:' + encodeURIComponent(f.email) + '?subject=' + encodeURIComponent('SM Academia — Inscripción AMPA') + '&body=' + encodeURIComponent(msg)
       : '';
@@ -5439,7 +5439,7 @@ function _bonoAvisarWA(inscId) {
     + '\u{1F4F2} Bizum: ' + _COM_BIZUM + '\n\n'
     + 'Gracias por confiar en SM Academia!\nSM Academia';
   const num = tel.length === 9 ? '34' + tel : tel;
-  window.open('https://wa.me/' + num + '?text=' + encodeURIComponent(msg), '_blank');
+  window.open('https://api.whatsapp.com/send?phone=' + num + '&text=' + encodeURIComponent(msg), '_blank');
 }
 
 async function _comRegistrarUsoBono(inscId, usoActual, capacidad) {
@@ -5723,7 +5723,7 @@ function _waLinkPago(p) {
   const msg = encodeURIComponent(
     `Hola ${tutor}, te recordamos que el pago de ${importe} correspondiente a ${servicio} (${mes}) de SM Academia está pendiente.\n\nEl plazo de pago es del 1 al 10 de cada mes. Puedes realizarlo por Bizum o transferencia bancaria.\n\n❓ Si ya lo has pagado o crees que hay algún error, respóndenos a este mensaje con el justificante y lo revisamos enseguida.\n\n¡Gracias! 🙏\nSM Academia`
   );
-  return `<a href="https://wa.me/${tel}?text=${msg}" target="_blank"
+  return `<a href="https://api.whatsapp.com/send?phone=${tel}&text=${msg}" target="_blank"
     class="btn btn-sm" style="background:#25D366;color:#fff;white-space:nowrap">📲 WA</a>`;
 }
 
@@ -5739,7 +5739,7 @@ function _waConfirmPagoUrl(p) {
   const sufMes  = p.MES ? ` (${p.MES})` : '';
   const texto   = `Hola ${tutor}, hemos recibido tu pago de ${importe} correspondiente a ${servicio}${sufMes}. ¡Muchas gracias! \nSM Academia`;
   try {
-    return { href: `https://wa.me/${tel}?text=${encodeURIComponent(texto)}`, tutor };
+    return { href: `https://api.whatsapp.com/send?phone=${tel}&text=${encodeURIComponent(texto)}`, tutor };
   } catch(_) { return null; }
 }
 
@@ -11346,7 +11346,7 @@ function _enviarRecordatorioProtocoloWA(p) {
   const msg    = `Hola ${nombre} 👋\n\nTe recordamos que tienes pendiente firmar el Protocolo de Prevención del Acoso e Igualdad LGTBIQ+ de SM Academia.\n\n📄 Lee el documento aquí:\n${pdfUrl}\n\n🔗 Accede a la app y fírmalo en:\n${appUrl}\n\nEs un trámite rápido. Muchas gracias 🙏`;
   window._waMsg = msg;
   const msgEnc = encodeURIComponent(msg);
-  const waUrl  = tel ? `https://wa.me/${tel}?text=${msgEnc}` : `https://wa.me/?text=${msgEnc}`;
+  const waUrl  = tel ? `https://api.whatsapp.com/send?phone=${tel}&text=${msgEnc}` : `https://api.whatsapp.com/send?text=${msgEnc}`;
   openModal('📋 Recordatorio firma protocolo', `
     <p style="font-size:13px;color:var(--text2);margin:0 0 10px">
       Recordatorio para <strong>${esc(nombre)}</strong>${p.TELÉFONO?' · '+esc(p.TELÉFONO):''}:
@@ -11374,7 +11374,7 @@ function modalCredsWA(p) {
 
   window._waMsg = msg;
   const msgEnc = encodeURIComponent(msg);
-  const waUrl  = tel ? `https://wa.me/${tel}?text=${msgEnc}` : `https://wa.me/?text=${msgEnc}`;
+  const waUrl  = tel ? `https://api.whatsapp.com/send?phone=${tel}&text=${msgEnc}` : `https://api.whatsapp.com/send?text=${msgEnc}`;
   const sinTel = !tel;
 
   openModal('📲 Enviar credenciales por WhatsApp', `
@@ -16262,7 +16262,7 @@ function modalReserva(r, fechaDefault) {
   const _rEmail  = r.EMAIL_CLIENTE||r.EMAIL||'';
   const waBtn = _rTel
     ? `<a class="btn btn-secondary" style="font-size:12px;text-decoration:none;display:inline-flex;align-items:center;gap:5px"
-        href="https://wa.me/${String(_rTel).replace(/\D/g,'')}?text=${encodeURIComponent('Hola, tu reserva está confirmada para el '+fecha+' de '+_RES_HORA_INI+' a '+_RES_HORA_FIN+'.')}"
+        href="https://api.whatsapp.com/send?phone=${String(_rTel).replace(/\D/g,'')}&text=${encodeURIComponent('Hola, tu reserva está confirmada para el '+fecha+' de '+_RES_HORA_INI+' a '+_RES_HORA_FIN+'.')}"
         target="_blank">📲 WhatsApp cliente</a>`
     : '';
   const emailBtn = _rEmail
