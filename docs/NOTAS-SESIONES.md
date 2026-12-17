@@ -19,6 +19,17 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 
 ---
 
+## 2026-12-17 (4) · chat Code — Precios de Atlántida: bono puntual, media mensualidad de fútbol y coherencia
+
+**Hecho**
+- El **bono 10 usos de Atlántida (27 €) es puntual, no recurrente**: ya no entra en la generación mensual ni en la proyección de Análisis; la recogida temprana de Atlántida sigue a 27 € al mes (antes «bono + recogida» cobraba solo el bono). Para el resto de centros la regla del bono no cambia.
+- **Media mensualidad** (familias marcadas con MEDIO_MES): cada servicio de Atlántida a la mitad por separado, incluido **fútbol a 12,50 €** (temprana 13,50, tardía 13,50, completo 39,50 €). Sin pack, hermanos ni bono.
+- **Modal de pago:** los packs de Atlántida (Completo 70, Conciliación 50, Fútbol+Tardía 45) se reparten entre sus inscripciones en proporción a su precio para que los pagos sumen el pack (completo: 23,92 + 23,92 + 22,16 = 70).
+- Las actividades desactivadas (p. ej. la tardía de Escaleritas) no se cobran ni cuentan en la proyección.
+- Cuenta de cobro de Atlántida en WhatsApp y correo: **SM Academia ES69 0182 5036 7102 0163 5388 + Bizum 625 46 82 96**; el IBAN del AMPA (…0054) solo se usa para Escaleritas.
+
+---
+
 ## 2026-12-17 (3) · chat Code — Generar pagos masivo con todas las reglas de precio
 
 **Hecho**

@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>SM Academia — Sistema 360°</title>
-<meta name="app-version" content="2.4.7-20261217">
+<meta name="app-version" content="2.4.8-20261217">
 <script>
 // Eliminar service workers heredados y limpiar caché antigua
 if ('serviceWorker' in navigator) {
@@ -5460,9 +5460,10 @@ function _gmPreview() {
     );
     if (aluConPago.size >= aluIds.length) continue; // all alumnos already have pagos
     const perAlu = aluIds.map(aluId => {
+      // El bono 10 usos de Atlántida es una compra puntual: no entra en la mensualidad (la temprana sigue a 27 €)
       const aluIns = data.inscs.filter(i=>String(i.ID_ALUMNO)===aluId)
         .map(i=>({ ins:i, act: DB.actividades.find(a=>String(a.ID)===String(i.ID_ACTIVIDAD)) }))
-        .filter(x=>x.act);
+        .filter(x=>x.act && !_esBonoAtlantida(x.act));
       // Familia de media jornada en Atlántida: mitad de cada servicio, sin bono, pack ni dto. hermanos
       if (esMedioMesCli(cliId)) {
         const sinBono = aluIns.filter(x => !(esActAtlantida(x.act) && (String(x.act?.ES_PACK||'').toUpperCase().startsWith('S') || esBonoUsos(x.act?.NOMBRE||'', x.ins))));
@@ -5663,25 +5664,49 @@ function _ofrecerWAConfirmPago(row) {
   );
 }
 
+// Packs de CEIP Atlántida (Completo 70, Conciliación 50, Fútbol+Tardía 45): el importe del pack se reparte
+// entre sus inscripciones en proporción a su precio, para que los pagos sumen exactamente el pack.
+function _atlRepartoPack(aluId) {
+  if (esMedioMesAlu(aluId)) return {};
+  const ins = DB.inscripciones
+    .filter(i => String(i.ID_ALUMNO) === String(aluId) && String(i.ESTADO||'').toUpperCase() === 'ACTIVA')
+    .map(i => ({ ins: i, act: DB.actividades.find(a => String(a.ID) === String(i.ID_ACTIVIDAD)) }))
+    .filter(x => x.act && esActAtlantida(x.act) && !_esBonoAtlantida(x.act));
+  const pack = ins.length ? _atlPack(ins) : null;
+  if (!pack) return {};
+  const precios = ins.map(x => parseFloat(x.ins.PRECIO_ACORDADO || x.act.PRECIO || 0) || 0);
+  const suma = precios.reduce((t, v) => t + v, 0) || 1;
+  const out = {};
+  let asignado = 0;
+  ins.forEach((x, k) => {
+    const v = k === ins.length - 1 ? Math.round((pack.precio - asignado) * 100) / 100 : Math.round(pack.precio * precios[k] / suma * 100) / 100;
+    asignado += v;
+    out[String(x.ins.ID_INSCRIPCION)] = { precio: v, nombre: pack.nombre };
+  });
+  return out;
+}
+
 function _opcionesInscPago(aluId, selId, forceId, excludeId) {
+  const repAtl = _atlRepartoPack(aluId);
   function _buildOpt(i, selId) {
     const act    = DB.actividades.find(a => String(a.ID) === String(i.ID_ACTIVIDAD));
     const nom    = act ? fmtActNombre(act) : (i.ID_ACTIVIDAD||'Actividad');
     const grp    = i.GRUPO ? ' Gr.'+i.GRUPO : '';
     const medio  = esActAtlantida(act) && esMedioMesAlu(i.ID_ALUMNO);
-    const bruto  = parseFloat(i.PRECIO_ACORDADO||0);
-    const dto    = medio ? 0 : parseFloat(i.DESCUENTO||0);
+    const prorr  = !medio ? repAtl[String(i.ID_INSCRIPCION)] : undefined;
+    const bruto  = prorr ? prorr.precio : parseFloat(i.PRECIO_ACORDADO||0);
+    const dto    = (medio || prorr) ? 0 : parseFloat(i.DESCUENTO||0);
     const descEur= medio ? Math.round(bruto * 50)/100 : Math.round(bruto * dto/100 * 100)/100;
     const neto   = Math.round((bruto - descEur) * 100)/100;
     const sel    = String(selId) === String(i.ID_INSCRIPCION) ? 'selected' : '';
     return `<option value="${esc(i.ID_INSCRIPCION)}" ${sel}
       data-linea="${esc(i.LINEA||'')}"
-      data-servicio="${esc(nom+grp+(medio?' · ½ mes':''))}"
+      data-servicio="${esc(nom+grp+(medio?' · ½ mes':'')+(prorr?' · '+prorr.nombre:''))}"
       data-importe="${bruto.toFixed(2)}"
       data-desc="${descEur.toFixed(2)}"
       data-neto="${neto.toFixed(2)}"
       data-cliente="${esc(i.ID_CLIENTE||'')}"
-    >${esc(nom+grp)} — ${fmtEur(neto)}${medio?' (½ mes)':(dto?` (${dto}% dto.)`:'')}${i.TIPO_PRECIO==='PAGO_ÚNICO'?' · pago único':''}</option>`;
+    >${esc(nom+grp)} — ${fmtEur(neto)}${medio?' (½ mes)':prorr?` (${prorr.nombre})`:(dto?` (${dto}% dto.)`:'')}${i.TIPO_PRECIO==='PAGO_ÚNICO'?' · pago único':''}</option>`;
   }
 
   const todas = DB.inscripciones.filter(i =>
@@ -5702,7 +5727,7 @@ function _opcionesInscPago(aluId, selId, forceId, excludeId) {
   const packRecIds = _hasVP ? new Set(recActivas.map(i=>String(i.ID_INSCRIPCION))) : new Set();
 
   const optsActivas = activas.map(i => {
-    if (packRecIds.has(String(i.ID_INSCRIPCION))) {
+    if (!repAtl[String(i.ID_INSCRIPCION)] && packRecIds.has(String(i.ID_INSCRIPCION))) {
       const act = DB.actividades.find(a => String(a.ID) === String(i.ID_ACTIVIDAD));
       const nom = act ? fmtActNombre(act) : (i.ID_ACTIVIDAD||'Actividad');
       const grp = i.GRUPO ? ' Gr.'+i.GRUPO : '';
@@ -8810,6 +8835,8 @@ function analisisIngresos() {
     for (const i of DB.inscripciones) {
       if (String(i.ESTADO||'').toUpperCase() !== 'ACTIVA') continue;
       const act = DB.actividades.find(a => String(a.ID) === String(i.ID_ACTIVIDAD));
+      if (act && String(act.ACTIVA||'S').toUpperCase().startsWith('N')) continue; // actividad desactivada
+      if (_esBonoAtlantida(act)) continue;                                        // bono puntual de Atlántida
       (porAlu[String(i.ID_ALUMNO)] = porAlu[String(i.ID_ALUMNO)] || []).push({ i, act, nom: sinTildes(act?.NOMBRE||'') });
     }
     const precio = ({i, act}) => {
