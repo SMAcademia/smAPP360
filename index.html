@@ -4,21 +4,22 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>SM Academia — Sistema 360°</title>
-<meta name="app-version" content="2.5.0-20261217">
+<meta name="app-version" content="2.6.0-20261217">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#2e7d32">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="SM Academia">
 <script>
-// Eliminar service workers heredados y limpiar caché antigua
+// Service worker sin caché: hace la app instalable sin riesgo de versiones antiguas atascadas
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.getRegistrations().then(function(regs) {
-    if (regs.length === 0) return;
-    Promise.all(regs.map(function(r) { return r.unregister(); })).then(function() {
-      return 'caches' in window ? caches.keys().then(function(ks) {
-        return Promise.all(ks.map(function(k) { return caches.delete(k); }));
-      }) : Promise.resolve();
-    }).then(function() { location.reload(true); });
-  });
-  // Registrar SW suicida para eliminar caché desde dentro
-  navigator.serviceWorker.register('/smAPP360/sw.js').catch(function(){});
+  window.addEventListener('load', function() { navigator.serviceWorker.register('sw.js').catch(function(){}); });
 }
+// Instalación como app (Android / escritorio)
+var _pwaEvt = null;
+window.addEventListener('beforeinstallprompt', function(e) { e.preventDefault(); _pwaEvt = e; if (window._pwaBanner) window._pwaBanner(); });
+window.addEventListener('appinstalled', function() { _pwaEvt = null; var b = document.getElementById('pwa-banner'); if (b) b.remove(); });
 </script>
 <!-- Google Identity Services -->
 <script src="https://accounts.google.com/gsi/client" onload="initGIS()" async defer></script>
@@ -4969,7 +4970,8 @@ function _comMsgWA(f) {
       }
       return 'Hola '+tutor+' 👋\n\n'
         +'¡Ya puedes acceder a tu *área privada* de SM Academia! 🏫\n\n'
-        +'🔗 *smacademia.github.io/smAPP360/*\n\n'
+        +'🔗 *smacademia.github.io/smAPP360/*\n'
+        +'📲 _Instálala en tu móvil: ábrela y pulsa «Instalar» (Android) o Compartir → «Añadir a pantalla de inicio» (iPhone)._\n\n'
         +'📧 *Usuario:* '+_usuario+'\n'
         +'🔑 *Contraseña:* '+_clave+'\n\n'
         +'Desde tu área podrás ver:\n'
@@ -5153,7 +5155,8 @@ function _comMsgEmail(f) {
       }
       return 'Hola '+tutor+',\n\n'
         +'Ya puedes acceder a tu área privada de SM Academia:\n\n'
-        +'🔗 smacademia.github.io/smAPP360/\n\n'
+        +'🔗 smacademia.github.io/smAPP360/\n'
+        +'Puedes instalarla en tu móvil: ábrela y pulsa «Instalar» (Android) o Compartir → «Añadir a pantalla de inicio» (iPhone).\n\n'
         +'Usuario: '+_usuario+'\n'
         +'Contraseña: '+_clave+'\n\n'
         +'Desde tu área podrás consultar datos de tus hijos/as, facturas, pagos y asistencias.\n\n'
@@ -13610,6 +13613,41 @@ async function guardarFichajeManual() {
   }
 }
 
+// ── Instalar la app en el móvil ───────────────────────────────────────────
+function _pwaInstalada() { return window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true; }
+function _pwaEsIOS() { return /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); }
+async function instalarApp() {
+  if (_pwaInstalada()) { showToast('Ya estás usando la app instalada', 'info'); return; }
+  if (window._pwaEvt) {
+    const e = window._pwaEvt; e.prompt();
+    try { await e.userChoice; } catch (_) {}
+    window._pwaEvt = null; document.getElementById('pwa-banner')?.remove();
+    return;
+  }
+  const paso = (n, t) => `<div style="display:flex;gap:10px;align-items:flex-start;margin:10px 0"><div style="min-width:24px;height:24px;border-radius:50%;background:var(--green);color:#fff;font-weight:700;font-size:13px;display:flex;align-items:center;justify-content:center">${n}</div><div style="font-size:14px;line-height:1.5">${t}</div></div>`;
+  openModal('Instalar SM Academia en tu móvil', _pwaEsIOS()
+    ? paso(1, 'Abre esta página en <strong>Safari</strong>.') + paso(2, 'Pulsa el botón <strong>Compartir</strong> (el cuadrado con la flecha hacia arriba).') + paso(3, 'Elige <strong>«Añadir a pantalla de inicio»</strong> y confirma.')
+    : paso(1, 'Abre esta página en <strong>Chrome</strong> (o tu navegador del móvil).') + paso(2, 'Pulsa el menú <strong>⋮</strong> (arriba a la derecha).') + paso(3, 'Elige <strong>«Instalar aplicación»</strong> o <strong>«Añadir a la pantalla de inicio»</strong>.'),
+    '<button class="btn btn-primary" onclick="closeModal()">Entendido</button>');
+}
+function _pwaBanner() {
+  try {
+    if (_pwaInstalada() || document.getElementById('pwa-banner')) return;
+    if (Date.now() - (parseInt(localStorage.getItem('pwa-dismiss')) || 0) < 14 * 86400000) return;
+    if (!window._pwaEvt && !_pwaEsIOS()) return;
+    const b = document.createElement('div');
+    b.id = 'pwa-banner';
+    b.style.cssText = 'position:fixed;left:12px;right:12px;bottom:12px;z-index:9999;max-width:460px;margin:0 auto;background:#111;color:#fff;border-radius:12px;padding:12px 14px;display:flex;align-items:center;gap:12px;box-shadow:0 6px 24px rgba(0,0,0,.35)';
+    b.innerHTML = '<img src="img/icon-192.png" alt="" style="width:40px;height:40px;border-radius:9px;background:#fff">'
+      + '<div style="flex:1;font-size:13px;line-height:1.35"><strong>Instala SM Academia</strong><br><span style="color:rgba(255,255,255,.7)">Acceso rápido a tus datos desde el móvil</span></div>'
+      + '<button class="btn btn-sm" style="background:var(--green);color:#fff;white-space:nowrap" onclick="instalarApp()">Instalar</button>'
+      + '<button aria-label="Cerrar" style="background:none;border:none;color:rgba(255,255,255,.6);font-size:20px;cursor:pointer" onclick="try{localStorage.setItem(\'pwa-dismiss\',Date.now())}catch(_){};this.parentNode.remove()">×</button>';
+    document.body.appendChild(b);
+  } catch (_) {}
+}
+window._pwaBanner = _pwaBanner;
+window.addEventListener('load', function() { setTimeout(_pwaBanner, 2500); });
+
 function _hoyCanarias() {
   return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Atlantic/Canary' }).format(new Date());
 }
@@ -17672,6 +17710,11 @@ function portalFamilia() {
         <div class="kpi"><div class="kpi-n">${misAlumnos.length}</div><div class="kpi-l">Alumnos</div></div>
         <div class="kpi"><div class="kpi-n">${allInscs.length}</div><div class="kpi-l">Actividades activas</div></div>
         <div class="kpi"><div class="kpi-n" style="${pendiente>0?'color:var(--amber)':''}">${fmtEur(pendiente)}</div><div class="kpi-l">Pendiente</div></div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px">
+        <a href="inscripcion.html" target="_blank" rel="noopener" class="btn btn-secondary" style="justify-content:center;text-decoration:none;padding:12px 8px;font-weight:600">➕ Inscribir a un hijo/a</a>
+        ${_pwaInstalada() ? '' : `<button class="btn btn-secondary" style="padding:12px 8px;font-weight:600" onclick="instalarApp()">📲 Instalar la app</button>`}
       </div>
 
       ${familiaEsFutbol ? `

@@ -19,6 +19,17 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 
 ---
 
+## 2026-12-17 (7) · chat Code — Duplicados de clientes y app instalable para familias
+
+**Hecho**
+- **Duplicados:** al confirmar una preinscripción la app solo comparaba el correo exacto (con una letra distinta creó un cliente repetido). Ahora busca por nombre y apellidos, correo casi igual (también gmail con puntos) y teléfono, propone las familias parecidas para elegir «Usar este cliente» o «Crear nuevo» (se preselecciona solo con correo/teléfono), y reutiliza al alumno si ya está en esa familia. El mismo control avisa al dar de alta un cliente a mano y en «Nueva inscripción».
+- **App instalable (PWA):** `manifest.webmanifest`, iconos (`img/icon-*.png`, `apple-touch-icon.png`) y un `sw.js` nuevo **sin caché** (antes era uno que se borraba a sí mismo, y la cabecera de `index.html` desregistraba y recargaba). Aviso «Instala SM Academia» para móvil (botón nativo en Android/Chrome; instrucciones en iPhone), y en el portal de familia los botones «Inscribir a un hijo/a» (abre `inscripcion.html`) e «Instalar la app». Los mensajes de WhatsApp/correo de acceso al área privada explican cómo instalarla.
+
+**Para el chat WordPress**
+- [ ] Si la web enlaza a la app, enlazar a `https://smacademia.github.io/smAPP360/` (la instalable). `inscripcion.html` sigue enviando a la misma implementación del Apps Script.
+
+---
+
 ## 2026-12-17 (6) · chat Code — Bonos y pagos únicos fuera de «Generar masivo»
 
 **Hecho**
