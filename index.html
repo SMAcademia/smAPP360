@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>SM Academia — Sistema 360°</title>
-<meta name="app-version" content="2.4.8-20261217">
+<meta name="app-version" content="2.4.9-20261217">
 <script>
 // Eliminar service workers heredados y limpiar caché antigua
 if ('serviceWorker' in navigator) {
@@ -5546,62 +5546,70 @@ function _gmPreview() {
   }
   const totalGral = preview.reduce((s,p)=>s+p.total,0);
   const bodyHtml = ''
-    +'<p style="margin-bottom:12px">Se crearán <strong>'+_gmData.length+' pagos PENDIENTES</strong> para <strong>'+esc(_gmMes)+'</strong> · '+esc(_gmLinea||'Todas las líneas')+'.<br>'
-    +'<span style="font-size:12px;color:var(--text3)">Familias con pago ya registrado este mes quedan excluidas.</span></p>'
-    +'<div class="table-wrap"><table style="font-size:12px"><thead><tr><th>Familia</th><th>Alumno</th><th>Actividad/es</th><th>Importe</th></tr></thead><tbody>'
-    +preview.map(p=>
-      '<tr><td>'+esc(p.familia)+'</td>'
+    +'<p style="margin-bottom:10px">Se pueden crear <strong>'+_gmData.length+' pagos PENDIENTES</strong> para <strong>'+esc(_gmMes)+'</strong> · '+esc(_gmLinea||'Todas las líneas')+'.<br>'
+    +'<span style="font-size:12px;color:var(--text3)">Familias con pago ya registrado este mes quedan excluidas. Marca los que quieras generar.</span></p>'
+    +'<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap">'
+    +'<button type="button" class="btn btn-sm btn-secondary" onclick="_gmToggleAll(true)">✓ Todos</button>'
+    +'<button type="button" class="btn btn-sm btn-secondary" onclick="_gmToggleAll(false)">✗ Ninguno</button>'
+    +'<span id="gm-sel-label" style="font-size:12px;color:var(--text3)">'+_gmData.length+' seleccionados</span></div>'
+    +'<div class="table-wrap"><table style="font-size:12px"><thead><tr>'
+    +'<th style="width:28px"><input type="checkbox" id="gm-chk-all" checked onchange="_gmToggleAll(this.checked)" title="Seleccionar todos"></th>'
+    +'<th>Familia</th><th>Alumno</th><th>Actividad/es</th><th>Importe</th></tr></thead><tbody>'
+    +preview.map((p,i)=>
+      '<tr><td><input type="checkbox" class="gm-row-chk" data-i="'+i+'" checked onchange="_gmSyncAllChk()"></td>'
+      +'<td>'+esc(p.familia)+'</td>'
       +'<td>'+esc(p.alumno)+(p.hermano?' <span style="font-size:10px;color:var(--green)">-10%</span>':'')+'</td>'
       +'<td style="font-size:11px;color:var(--text3)">'+esc(p.servicios)+'</td>'
       +'<td style="font-weight:700;font-variant-numeric:tabular-nums">'+fmtEur(p.total)+'</td></tr>'
     ).join('')
     +'</tbody></table></div>'
     +'<div style="margin-top:12px;padding:10px;background:var(--bg2);border-radius:8px;display:flex;justify-content:space-between;align-items:center">'
-    +'<span>Total</span><strong style="font-size:16px">'+fmtEur(totalGral)+'</strong></div>';
+    +'<span>Total seleccionado</span><strong style="font-size:16px" id="gm-total-lbl">'+fmtEur(totalGral)+'</strong></div>';
   openModal(
     'Generar pagos — '+esc(_gmMes),
     bodyHtml,
-    '<button class="btn" onclick="ejecutarGenerarPagosMasivo()">Generar '+_gmData.length+' pagos</button>'
+    '<button class="btn btn-primary" id="gm-gen-btn" onclick="ejecutarGenerarPagosMasivo()">Generar '+_gmData.length+' pagos</button>'
     +'<button class="btn btn-secondary" onclick="_renderGmFiltros()">← Atrás</button>',
     true
   );
 }
 
 async function ejecutarGenerarPagosMasivo() {
-  const checkedIdxs = new Set([...document.querySelectorAll('.gm-row-chk:checked')].map(c=>Number(c.dataset.i)));
-  const dataToProcess = _gmData.filter((_,i) => checkedIdxs.has(i));
-  if (!dataToProcess.length) { showToast('No hay pagos seleccionados','error'); return; }
-  const btns = document.querySelectorAll('#modal-footer .btn');
-  btns.forEach(b=>b.disabled=true);
+  const marcados = new Set([...document.querySelectorAll('.gm-row-chk:checked')].map(c => Number(c.dataset.i)));
+  const aProcesar = _gmData.filter((_, i) => marcados.has(i));
+  if (!aProcesar.length) { showToast('No hay pagos seleccionados', 'error'); return; }
+
+  const btn = document.getElementById('gm-gen-btn');
+  document.querySelectorAll('#modal-footer .btn').forEach(b => { b.disabled = true; if (b._unblockTimer) { clearTimeout(b._unblockTimer); b._unblockTimer = null; } });
+  if (btn) btn.textContent = 'Generando ' + aProcesar.length + ' pagos…';
   const hoy = new Date().toISOString().slice(0,10);
-  let ok = 0;
   try {
-    for (const r of dataToProcess) {
-      await writeToSheet('PAGOS', {
-        ID_ALUMNO:      '',
-        ID_CLIENTE:     r.cliId,
-        ID_INSCRIPCION: r.insIds.join(','),
-        LINEA:          r.linea,
-        SERVICIO:       r.servicios,
-        MES:            _gmMes,
-        IMPORTE:        r.importeRaw.toFixed(2),
-        DESC_EUR:       r.descEur.toFixed(2),
-        TOTAL_ESPERADO: r.total.toFixed(2),
-        TOTAL_RECIBIDO: '0',
-        'MÉTODO':       '',
-        ESTADO:         'PENDIENTE',
-        FECHA:          hoy,
-        NOTAS:          'Generado automáticamente',
-      }, null);
-      ok++;
-    }
+    // Todas las filas en una sola llamada (rápido y con IDs correlativos)
+    await writeBatchToSheet('PAGOS', aProcesar.map(r => ({
+      ID_ALUMNO:      r.aluId,
+      ID_CLIENTE:     r.cliId,
+      ID_INSCRIPCION: r.insId,
+      LINEA:          r.linea,
+      SERVICIO:       r.servicios,
+      MES:            _gmMes,
+      IMPORTE:        r.importeRaw.toFixed(2),
+      DESC_EUR:       r.descEur.toFixed(2),
+      TOTAL_ESPERADO: r.total.toFixed(2),
+      TOTAL_RECIBIDO: '0',
+      'MÉTODO':       '',
+      ESTADO:         'PENDIENTE',
+      FECHA:          hoy,
+      NOTAS:          'Generado automáticamente',
+    })));
+    if (btn) btn.textContent = 'Actualizando datos…';
     await loadAllData();
     closeModal();
-    showToast(ok+' pagos generados correctamente');
+    showToast(aProcesar.length + ' pago' + (aProcesar.length === 1 ? '' : 's') + ' generado' + (aProcesar.length === 1 ? '' : 's') + ' correctamente');
     pagos();
-  } catch(e) {
-    showToast(e.message||'Error al generar pagos','error');
-    btns.forEach(b=>b.disabled=false);
+  } catch (e) {
+    showToast(e.message || 'Error al generar pagos', 'error');
+    document.querySelectorAll('#modal-footer .btn').forEach(b => { b.disabled = false; });
+    if (btn) btn.textContent = 'Generar ' + aProcesar.length + ' pagos';
   }
 }
 

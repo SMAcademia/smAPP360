@@ -19,6 +19,14 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 
 ---
 
+## 2026-12-17 (5) · chat Code — Generar masivo: selección y botón roto
+
+**Hecho**
+- La vista previa de «Generar masivo» no tenía casillas y el botón «Generar» no creaba nada (era una versión antigua que esperaba datos que la vista previa ya no entrega). Ahora hay casilla por pago, «Todos» / «Ninguno», contador y total de lo seleccionado, y solo se crean los marcados.
+- Los pagos se crean **por alumno** (ID_ALUMNO, ID_CLIENTE, ID_INSCRIPCION) en **una sola llamada en lote** (antes una escritura por pago), con el botón bloqueado y mensaje de progreso. Requiere el Apps Script redesplegado el 15-dic (IDs correlativos de PAGOS).
+
+---
+
 ## 2026-12-17 (4) · chat Code — Precios de Atlántida: bono puntual, media mensualidad de fútbol y coherencia
 
 **Hecho**
