@@ -4934,6 +4934,7 @@ function _comMsgWA(f) {
         +'• Transferencia: '+_COM_IBAN+'\n'
         +'• Bizum: '+_COM_BIZUM+'\n\n'
         +'⏰ Plazo: del 1 al 10 de cada mes.\n\n'
+        +'❓ Si ya lo has pagado o crees que hay algún error, respóndenos a este mensaje con el justificante y lo revisamos enseguida.\n\n'
         +'¡Muchas gracias! 🙏\nSM Academia';
     case 'INICIO':
       return 'Hola '+tutor+' 👋\n\n'
@@ -5122,6 +5123,7 @@ function _comMsgEmail(f) {
         +'• Transferencia: '+_COM_IBAN+'\n'
         +'• Bizum: '+_COM_BIZUM+'\n\n'
         +'El plazo de pago es del 1 al 10 de cada mes.\n\n'
+        +'Si ya lo has pagado o crees que hay algún error, responde a este correo con el justificante y lo revisamos enseguida.\n\n'
         +'Gracias,\nSM Academia';
     case 'INICIO':
       return 'Hola '+tutor+',\n\n'
@@ -5294,6 +5296,7 @@ function _comMsgEjemplo() {
       +'• Transferencia: '+_COM_IBAN+'\n'
       +'• Bizum: '+_COM_BIZUM+'\n\n'
       +'⏰ Plazo: del 1 al 10 de cada mes.\n\n'
+      +'❓ Si ya lo has pagado o crees que hay algún error, respóndenos a este mensaje con el justificante y lo revisamos enseguida.\n\n'
       +'¡Muchas gracias! 🙏\nSM Academia';
   }
   if (_comTipo === 'CONFIRM_INSC') {
@@ -5718,7 +5721,7 @@ function _waLinkPago(p) {
   const servicio = p.SERVICIO || 'actividad extraescolar';
   const mes     = p.MES || '';
   const msg = encodeURIComponent(
-    `Hola ${tutor}, te recordamos que el pago de ${importe} correspondiente a ${servicio} (${mes}) de SM Academia está pendiente.\n\nEl plazo de pago es del 1 al 10 de cada mes. Puedes realizarlo por Bizum o transferencia bancaria.\n\n¡Gracias! 🙏\nSM Academia`
+    `Hola ${tutor}, te recordamos que el pago de ${importe} correspondiente a ${servicio} (${mes}) de SM Academia está pendiente.\n\nEl plazo de pago es del 1 al 10 de cada mes. Puedes realizarlo por Bizum o transferencia bancaria.\n\n❓ Si ya lo has pagado o crees que hay algún error, respóndenos a este mensaje con el justificante y lo revisamos enseguida.\n\n¡Gracias! 🙏\nSM Academia`
   );
   return `<a href="https://wa.me/${tel}?text=${msg}" target="_blank"
     class="btn btn-sm" style="background:#25D366;color:#fff;white-space:nowrap">📲 WA</a>`;
