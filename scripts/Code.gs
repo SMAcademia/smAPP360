@@ -1415,7 +1415,7 @@ function importarFacturasHistoricas_(filas) {
 //  trimestre se prepara una carpeta compartida con la asesoría + índice y se avisa por email.
 //  La clave se guarda en Propiedades del script: ANTHROPIC_API_KEY (no va en el código).
 // ===========================================================================
-var DOCS_MODELO_LECTURA_ = 'claude-sonnet-5-5';
+var DOCS_MODELO_LECTURA_ = 'claude-haiku-5-5'; // el más barato: leer facturas no necesita más (≈0,0003 € por documento)
 
 function _docsSheet_() {
   var sh = ss_().getSheetByName('DOCS_GASTO');
@@ -1514,7 +1514,7 @@ function leerDocGasto_(id) {
     var resp = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
       method: 'post', contentType: 'application/json', muteHttpExceptions: true,
       headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' },
-      payload: JSON.stringify({ model: DOCS_MODELO_LECTURA_, max_tokens: 800,
+      payload: JSON.stringify({ model: DOCS_MODELO_LECTURA_, max_tokens: 1500, thinking: { type: 'disabled' },
         messages: [{ role: 'user', content: [bloque, { type: 'text', text: prompt }] }] })
     });
     var cod = resp.getResponseCode();
