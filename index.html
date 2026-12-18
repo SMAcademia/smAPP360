@@ -12959,7 +12959,8 @@ function _docsTabHtml() {
     <div class="card" style="padding:14px 20px;margin-bottom:14px">
       <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
         <button class="btn btn-primary" id="docs-btn-scan" onclick="_docsEscanear()">🔍 Escanear Drive</button>
-        <button class="btn btn-secondary" id="docs-btn-leer" onclick="_docsLeerPendientes()">🤖 Leer datos (${cuenta('NUEVO')})</button>
+        <button class="btn btn-secondary" id="docs-btn-leer" onclick="_docsLeerPendientes()" title="Requiere la clave de la API de Claude en el script de GAS">🤖 Leer datos (${cuenta('NUEVO')})</button>
+        ${cuenta('LEIDO')?`<button class="btn btn-secondary" id="docs-btn-conf" onclick="_docsConfirmarTodos()">✓ Confirmar los ${cuenta('LEIDO')} leídos</button>`:''}
         <span style="font-size:12px;color:var(--text3)">Sube la foto/PDF a Drive (carpeta del proveedor) y aquí se leen los datos; tú solo confirmas.</span>
         <div style="margin-left:auto;display:flex;gap:6px;align-items:center">
           <select id="docs-anyo" onchange="_docsCambiaPer()">${[2026,2027].map(a=>`<option ${a===per.anyo?'selected':''}>${a}</option>`).join('')}</select>
@@ -13017,6 +13018,22 @@ async function _docsLeerPendientes() {
   }
   await loadAllData();
   showToast(parar || (ok+' leído'+(ok===1?'':'s')+(fallos?' · '+fallos+' con error (míralos en la tabla)':'')), parar||fallos ? 'error' : 'success');
+  _asesTabActivo = 'docs'; _asesRender();
+}
+
+async function _docsConfirmarTodos() {
+  const lista = (DB.docsGasto||[]).filter(d => d.ESTADO === 'LEIDO' && d.PROVEEDOR && d.FECHA_DOC && _docsNum(d.TOTAL) > 0);
+  const incompletos = (DB.docsGasto||[]).filter(d => d.ESTADO === 'LEIDO').length - lista.length;
+  if (!lista.length) { showToast('No hay documentos leídos y completos que confirmar','info'); return; }
+  if (!confirm('Se confirmarán '+lista.length+' documentos tal como están leídos (revisa antes los que tengan notas).'+(incompletos?'\n'+incompletos+' incompletos se quedarán por revisar.':'')+' ¿Continuar?')) return;
+  const b = document.getElementById('docs-btn-conf'); if (b) b.disabled = true;
+  let ok = 0;
+  for (let i = 0; i < lista.length; i++) {
+    if (b) b.textContent = '⏳ '+(i+1)+'/'+lista.length;
+    try { await writeToSheet('DOCS_GASTO', { ESTADO: 'CONFIRMADO' }, lista[i].ID); ok++; } catch(e) { /* sigue con el resto */ }
+  }
+  await loadAllData();
+  showToast(ok+' documentos confirmados', ok === lista.length ? 'success' : 'error');
   _asesTabActivo = 'docs'; _asesRender();
 }
 
