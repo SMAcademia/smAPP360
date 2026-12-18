@@ -19,6 +19,19 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 
 ---
 
+## 2026-12-18 · chat Code — Documentación de gastos para la asesoría y bonos compartidos
+
+**Hecho**
+- **Bonos 10 usos compartidos por familia:** columna nueva `INSCRIPCIONES.BONO_COMPARTIDO`. Los hermanos se enlazan con inscripciones a 0 € al bono del titular; varios bonos de una familia suman una bolsa común (un uso = niño × servicio × día). Botones en la ficha del alumno.
+- **Cobros de bonos y descuento de hermanos:** el generador masivo ya no suma otro 10 % si la inscripción lo lleva guardado.
+- **Documentación de gastos (pestaña «Documentación» en Asesoría):** hoja nueva `DOCS_GASTO`; GAS: `ESCANEAR_DOCS_GASTO`, `LEER_DOC_GASTO` (API de Claude), `PREPARAR_ENVIO_ASESORIA` (carpeta trimestral en Drive + índices + email). Requiere redeploy de GAS y la propiedad de script `ANTHROPIC_API_KEY` (la añade Samy en GAS; nunca en chat ni en el repo).
+
+**Pendiente**
+- Redesplegar el Apps Script (Nueva versión) y añadir `ANTHROPIC_API_KEY` en Propiedades del script.
+- Probar con facturas reales: escanear → leer → confirmar → vincular con banco → preparar envío.
+
+---
+
 ## 2026-12-17 (7) · chat Code — Duplicados de clientes y app instalable para familias
 
 **Hecho**
