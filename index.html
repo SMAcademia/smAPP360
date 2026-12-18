@@ -854,6 +854,7 @@ function normalizarDB(raw) {
   DB.pagos                = raw.pagos                || [];
   DB.facturas             = raw.facturas             || [];
   DB.gastos               = raw.gastos               || [];
+  DB.docsGasto            = raw.docsGasto            || [];
   DB.movimientosBancarios = raw.movimientosBancarios || [];
   DB.personal             = raw.personal             || [];
   DB.serviciosReservas    = raw.serviciosReservas    || [];
@@ -12834,7 +12835,8 @@ function _asesRender() {
 
     <div id="ases-tabs" style="display:flex;align-items:center;gap:8px;margin-bottom:16px;flex-wrap:wrap">
       <button class="btn ${ingActive?'btn-primary':'btn-secondary'}" onclick="_asesSetTab('ing')">📥 Ingresos (${facs2026.length})</button>
-      <button class="btn ${!ingActive?'btn-primary':'btn-secondary'}" onclick="_asesSetTab('gas')">📤 Gastos (${gas2026.length + bancoGas.length})</button>
+      <button class="btn ${_asesTabActivo==='gas'?'btn-primary':'btn-secondary'}" onclick="_asesSetTab('gas')">📤 Gastos (${gas2026.length + bancoGas.length})</button>
+      <button class="btn ${_asesTabActivo==='docs'?'btn-primary':'btn-secondary'}" onclick="_asesSetTab('docs')">📎 Documentación (${(DB.docsGasto||[]).filter(d=>d.ESTADO==='NUEVO'||d.ESTADO==='LEIDO').length||'✓'})</button>
       <button class="btn btn-secondary" onclick="_asesImportarPanel()" id="btn-import-ant">📥 Importar antiguas</button>
       <button class="btn btn-secondary" style="margin-left:auto" onclick="_asesPrepDrive()" id="btn-prep-drive">📁 Organizar en Drive</button>
       <button class="btn btn-secondary" onclick="_asesExportarCSV()">⬇ CSV</button>
@@ -12855,7 +12857,9 @@ function _asesRender() {
       </div>
     </div>
 
-    <div id="ases-tab-gas" style="display:${!ingActive?'block':'none'}">
+    <div id="ases-tab-docs" style="display:${_asesTabActivo==='docs'?'block':'none'}">${_docsTabHtml()}</div>
+
+    <div id="ases-tab-gas" style="display:${_asesTabActivo==='gas'?'block':'none'}">
       <div class="card" style="padding:0;margin-bottom:16px">
         <div style="padding:12px 20px 10px"><div class="card-title">Gastos registrados ${ANYO}</div></div>
         <div style="overflow-x:auto">
@@ -12886,12 +12890,227 @@ function _asesSetTab(tab) {
   _asesTabActivo = tab;
   const ing = document.getElementById('ases-tab-ing');
   const gas = document.getElementById('ases-tab-gas');
+  const doc = document.getElementById('ases-tab-docs');
   if (!ing || !gas) return;
   ing.style.display = tab === 'ing' ? 'block' : 'none';
   gas.style.display = tab === 'gas' ? 'block' : 'none';
+  if (doc) doc.style.display = tab === 'docs' ? 'block' : 'none';
   const btns = document.querySelectorAll('#ases-tabs button');
-  if (btns[0]) btns[0].className = `btn ${tab==='ing'?'btn-primary':'btn-secondary'}`;
-  if (btns[1]) btns[1].className = `btn ${tab==='gas'?'btn-primary':'btn-secondary'}`;
+  ['ing','gas','docs'].forEach((k,i) => { if (btns[i]) btns[i].className = `btn ${tab===k?'btn-primary':'btn-secondary'}`; });
+}
+
+
+// ═════════════════════════════════════════════════════════════════�
+//  ASESORÍA · DOCUMENTACIÓN DE GASTOS (Drive → lectura IA → vínculo con banco → envío trimestral)
+// ═════════════════════════════════════════════════════════════════�
+let _docsPer = null;   // { anyo, t }
+const _DOCS_CATS = ['MATERIAL','ALQUILER','SEGURO','TRANSPORTE','PUBLICIDAD','SUMINISTROS','SERVICIOS','IMPUESTOS','SEG_SOCIAL','EMBARGO','OTROS'];
+const _DOCS_TIPOS = ['FACTURA','TICKET','RECIBO','JUSTIFICANTE_PAGO','MODELO_TRIBUTARIO','SEGURIDAD_SOCIAL','EMBARGO','OTRO'];
+const _DOCS_EMAIL_ASESORIA = 'info@vgasesoria.es';
+
+function _docsPeriodo() {
+  if (!_docsPer) { const h = new Date(); _docsPer = { anyo: h.getFullYear(), t: Math.floor(h.getMonth()/3)+1 }; }
+  return _docsPer;
+}
+function _docsRango(per) {
+  const m0 = (per.t-1)*3;
+  const ini = per.anyo+'-'+String(m0+1).padStart(2,'0')+'-01';
+  const finD = new Date(per.anyo, m0+3, 0);
+  const fin = per.anyo+'-'+String(m0+3).padStart(2,'0')+'-'+String(finD.getDate()).padStart(2,'0');
+  return { ini, fin };
+}
+function _docsNum(v) { const n = parseFloat(String(v==null?'':v).replace(',','.')); return isNaN(n) ? 0 : n; }
+function _docsBancoPorId(id) { return (DB.bancoHistorico||[]).find(r => String(r.ID) === String(id)); }
+
+function _docsTabHtml() {
+  const per = _docsPeriodo(), rg = _docsRango(per);
+  const docs = (DB.docsGasto||[]).slice().sort((a,b) => {
+    const o = { NUEVO:0, LEIDO:1, CONFIRMADO:2, DESCARTADO:3 };
+    return (o[a.ESTADO]??4) - (o[b.ESTADO]??4) || String(b.FECHA_DOC||'').localeCompare(String(a.FECHA_DOC||''));
+  });
+  const cuenta = e => docs.filter(d => d.ESTADO === e).length;
+  const vinc = new Set(docs.filter(d => d.ESTADO !== 'DESCARTADO' && d.ID_BANCO).map(d => String(d.ID_BANCO)));
+  const bancoPer = (DB.bancoHistorico||[]).filter(r => r.TIPO === 'G' && String(r.FECHA||'') >= rg.ini && String(r.FECHA||'') <= rg.fin);
+  const sinDoc = bancoPer.filter(r => !vinc.has(String(r.ID)));
+  const docsPer = docs.filter(d => d.ESTADO === 'CONFIRMADO' && String(d.FECHA_DOC||'') >= rg.ini && String(d.FECHA_DOC||'') <= rg.fin);
+
+  const badge = e => ({ NUEVO:['badge-gray','Sin leer'], LEIDO:['badge-amber','Por revisar'], CONFIRMADO:['badge-green','Confirmado'], DESCARTADO:['badge-red','Descartado'] }[e] || ['badge-gray', e||'—']);
+  const filas = docs.map(d => {
+    const [bc, bt] = badge(d.ESTADO);
+    const mov = d.ID_BANCO ? _docsBancoPorId(d.ID_BANCO) : null;
+    return `<tr>
+      <td><span class="badge ${bc}" style="font-size:10px">${bt}</span>${d.ERROR_LECTURA?`<div style="font-size:10px;color:var(--red);max-width:180px">${esc(d.ERROR_LECTURA)}</div>`:''}</td>
+      <td style="font-size:12px;color:var(--text3)">${d.FECHA_DOC?fmtFecha(d.FECHA_DOC):'—'}</td>
+      <td><strong>${esc(d.PROVEEDOR||d.CARPETA||'—')}</strong><div style="font-size:11px;color:var(--text3)">${esc(d.NUM_DOC||d.ARCHIVO||'')}</div></td>
+      <td style="font-size:11px">${esc(d.TIPO_DOC||'—')}<div style="color:var(--text3)">${esc(d.CATEGORIA||'')}</div></td>
+      <td style="text-align:right;font-variant-numeric:tabular-nums;font-weight:600">${d.TOTAL!==''&&d.TOTAL!=null?fmtEur(_docsNum(d.TOTAL)):'—'}</td>
+      <td style="font-size:11px">${mov?`🏦 ${fmtFecha(mov.FECHA)} · ${esc(String(mov.CONCEPTO||'').slice(0,28))}`:(d.ESTADO==='CONFIRMADO'?'<span style="color:var(--amber)">sin vincular</span>':'—')}</td>
+      <td style="white-space:nowrap"><a href="${esc(d.URL||'#')}" target="_blank" class="btn btn-sm btn-secondary">📎</a>
+        <button class="btn btn-sm btn-secondary" onclick="modalDocGasto('${esc(String(d.ID))}')">${d.ESTADO==='CONFIRMADO'?'Editar':'Revisar'}</button></td>
+    </tr>`;
+  }).join('') || `<tr><td colspan="7"><div class="empty"><div class="empty-icon">📎</div><p>Aún no hay documentos. Pulsa «Escanear Drive» para traer los de la carpeta de proveedores.</p></div></td></tr>`;
+
+  const filasSin = sinDoc.slice().sort((a,b)=>String(b.FECHA||'').localeCompare(String(a.FECHA||''))).slice(0,120).map(r => `<tr>
+      <td style="font-size:12px;color:var(--text3)">${fmtFecha(r.FECHA)}</td><td>${esc(r.CONCEPTO||'—')}</td>
+      <td style="text-align:right;font-variant-numeric:tabular-nums;color:var(--amber);font-weight:600">${fmtEur(Math.abs(_docsNum(r.IMPORTE)))}</td></tr>`).join('')
+    || `<tr><td colspan="3" style="text-align:center;color:var(--green);padding:14px">✓ Todos los gastos del banco de este trimestre tienen justificante</td></tr>`;
+
+  return `
+    <div class="card" style="padding:14px 20px;margin-bottom:14px">
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+        <button class="btn btn-primary" id="docs-btn-scan" onclick="_docsEscanear()">🔍 Escanear Drive</button>
+        <button class="btn btn-secondary" id="docs-btn-leer" onclick="_docsLeerPendientes()">🤖 Leer datos (${cuenta('NUEVO')})</button>
+        <span style="font-size:12px;color:var(--text3)">Sube la foto/PDF a Drive (carpeta del proveedor) y aquí se leen los datos; tú solo confirmas.</span>
+        <div style="margin-left:auto;display:flex;gap:6px;align-items:center">
+          <select id="docs-anyo" onchange="_docsCambiaPer()">${[2026,2027].map(a=>`<option ${a===per.anyo?'selected':''}>${a}</option>`).join('')}</select>
+          <select id="docs-trim" onchange="_docsCambiaPer()">${[1,2,3,4].map(t=>`<option value="${t}" ${t===per.t?'selected':''}>T${t}</option>`).join('')}</select>
+          <button class="btn btn-secondary" onclick="modalEnvioAsesoria()">✉ Preparar envío a la asesoría</button>
+        </div>
+      </div>
+      <div class="kpis" style="margin:12px 0 0">
+        <div class="kpi"><div class="kpi-n">${cuenta('NUEVO')+cuenta('LEIDO')}</div><div class="kpi-l">Por revisar</div></div>
+        <div class="kpi"><div class="kpi-n" style="color:var(--green)">${docsPer.length}</div><div class="kpi-l">Confirmados T${per.t}</div></div>
+        <div class="kpi"><div class="kpi-n" style="color:${sinDoc.length?'var(--amber)':'var(--green)'}">${sinDoc.length}</div><div class="kpi-l">Movimientos banco sin justificante</div></div>
+      </div>
+    </div>
+    <div class="card" style="padding:0;margin-bottom:14px">
+      <div style="padding:12px 20px 10px"><div class="card-title">Documentos de gasto</div></div>
+      <div style="overflow-x:auto"><table class="tbl">
+        <thead><tr><th>Estado</th><th>Fecha</th><th>Proveedor</th><th>Tipo</th><th style="text-align:right">Total</th><th>Banco</th><th></th></tr></thead>
+        <tbody>${filas}</tbody></table></div>
+    </div>
+    <div class="card" style="padding:0">
+      <div style="padding:12px 20px 10px"><div class="card-title">Gastos del banco sin justificante · ${per.anyo} T${per.t}</div>
+        <div style="font-size:11px;color:var(--text3);margin-top:2px">Incluye embargos, AEAT y Seguridad Social: sube su justificante a Drive para que aparezca aquí vinculado.</div></div>
+      <div style="overflow-x:auto;max-height:340px;overflow-y:auto"><table class="tbl">
+        <thead><tr><th>Fecha</th><th>Concepto</th><th style="text-align:right">Importe</th></tr></thead><tbody>${filasSin}</tbody></table></div>
+    </div>`;
+}
+
+function _docsCambiaPer() {
+  _docsPer = { anyo: parseInt(document.getElementById('docs-anyo').value,10), t: parseInt(document.getElementById('docs-trim').value,10) };
+  _asesTabActivo = 'docs'; _asesRender();
+}
+async function _docsPost(body) {
+  const res = await fetch(GAS_URL, { method: 'POST', body: JSON.stringify(body) });
+  return res.json().catch(()=>({ ok:false, error:'Respuesta no válida del servidor' }));
+}
+async function _docsEscanear() {
+  const b = document.getElementById('docs-btn-scan'); if (b) { b.disabled = true; b.textContent = '⏳ Escaneando…'; }
+  try {
+    const r = await _docsPost({ action: 'ESCANEAR_DOCS_GASTO' });
+    if (!r.ok) throw new Error(r.error || 'Error al escanear');
+    await loadAllData();
+    showToast(r.nuevos ? r.nuevos+' documento'+(r.nuevos>1?'s':'')+' nuevo'+(r.nuevos>1?'s':'')+' en Drive' : 'No hay documentos nuevos');
+  } catch(e) { showToast(e.message||'Error','error'); }
+  _asesTabActivo = 'docs'; _asesRender();
+}
+async function _docsLeerPendientes() {
+  const ids = (DB.docsGasto||[]).filter(d => d.ESTADO === 'NUEVO').map(d => String(d.ID));
+  if (!ids.length) { showToast('No hay documentos sin leer','info'); return; }
+  const b = document.getElementById('docs-btn-leer'); if (b) b.disabled = true;
+  let ok = 0, fallos = 0, parar = '';
+  for (let i = 0; i < ids.length; i++) {
+    if (b) b.textContent = '⏳ Leyendo '+(i+1)+'/'+ids.length+'…';
+    const r = await _docsPost({ action: 'LEER_DOC_GASTO', id: ids[i] });
+    if (r.ok) ok++; else { fallos++; if (/ANTHROPIC_API_KEY/.test(r.error||'')) { parar = r.error; break; } }
+  }
+  await loadAllData();
+  showToast(parar || (ok+' leído'+(ok===1?'':'s')+(fallos?' · '+fallos+' con error (míralos en la tabla)':'')), parar||fallos ? 'error' : 'success');
+  _asesTabActivo = 'docs'; _asesRender();
+}
+
+// Movimientos de banco candidatos para vincular a un documento (mismo importe, fecha cercana)
+function _docsCandidatos(d) {
+  const tot = _docsNum(d.TOTAL); if (!tot) return [];
+  const usados = new Set((DB.docsGasto||[]).filter(x => x.ID !== d.ID && x.ESTADO !== 'DESCARTADO' && x.ID_BANCO).map(x => String(x.ID_BANCO)));
+  const f0 = d.FECHA_DOC ? new Date(d.FECHA_DOC+'T12:00:00') : null;
+  return (DB.bancoHistorico||[]).filter(r => r.TIPO === 'G' && !usados.has(String(r.ID)) && Math.abs(Math.abs(_docsNum(r.IMPORTE)) - tot) < 0.011)
+    .map(r => ({ r, dias: f0 ? Math.abs((new Date(String(r.FECHA)+'T12:00:00') - f0)/86400000) : 999 }))
+    .filter(x => x.dias <= 45).sort((a,b) => a.dias - b.dias).slice(0,8).map(x => x.r);
+}
+function modalDocGasto(id) {
+  const d = (DB.docsGasto||[]).find(x => String(x.ID) === String(id)); if (!d) return;
+  const cand = _docsCandidatos(d);
+  const actual = d.ID_BANCO ? _docsBancoPorId(d.ID_BANCO) : null;
+  const opts = [...(actual && !cand.includes(actual) ? [actual] : []), ...cand];
+  openModal('Revisar documento',
+    `<p style="font-size:12px;margin-bottom:10px"><a href="${esc(d.URL||'#')}" target="_blank">📎 ${esc(d.ARCHIVO||'Ver documento')}</a>${d.CARPETA?' · carpeta '+esc(d.CARPETA):''}</p>
+     ${d.ERROR_LECTURA?`<div style="background:var(--amber-l);padding:8px 10px;border-radius:6px;font-size:12px;margin-bottom:10px">⚠ ${esc(d.ERROR_LECTURA)}</div>`:''}
+     <div class="form-grid">
+       <div class="field"><label>Tipo</label><select id="dg-tipo"><option value=""></option>${_DOCS_TIPOS.map(t=>`<option ${d.TIPO_DOC===t?'selected':''}>${t}</option>`).join('')}</select></div>
+       <div class="field"><label>Categoría</label><select id="dg-cat"><option value=""></option>${_DOCS_CATS.map(t=>`<option ${d.CATEGORIA===t?'selected':''}>${t}</option>`).join('')}</select></div>
+       <div class="field span2"><label>Proveedor / emisor</label><input id="dg-prov" class="upper" value="${esc(d.PROVEEDOR||d.CARPETA||'')}"></div>
+       <div class="field"><label>NIF/CIF</label><input id="dg-nif" class="upper" value="${esc(d.NIF||'')}"></div>
+       <div class="field"><label>Nº documento</label><input id="dg-num" value="${esc(d.NUM_DOC||'')}"></div>
+       <div class="field"><label>Fecha</label><input id="dg-fecha" type="date" value="${esc(String(d.FECHA_DOC||'').slice(0,10))}"></div>
+       <div class="field"><label>Total (€)</label><input id="dg-total" type="number" step="0.01" value="${esc(String(d.TOTAL||'').replace(',','.'))}"></div>
+       <div class="field"><label>Base (€)</label><input id="dg-base" type="number" step="0.01" value="${esc(String(d.BASE||'').replace(',','.'))}"></div>
+       <div class="field"><label>IVA/IGIC (€)</label><input id="dg-iva" type="number" step="0.01" value="${esc(String(d.IVA||'').replace(',','.'))}"></div>
+       <div class="field span2"><label>Movimiento del banco</label>
+         <select id="dg-banco"><option value="">— sin vincular —</option>${opts.map(r=>`<option value="${esc(String(r.ID))}" ${String(d.ID_BANCO)===String(r.ID)?'selected':''}>${fmtFecha(r.FECHA)} · ${esc(String(r.CONCEPTO||'').slice(0,40))} · ${fmtEur(Math.abs(_docsNum(r.IMPORTE)))}</option>`).join('')}</select>
+         ${opts.length?'':'<div style="font-size:11px;color:var(--text3);margin-top:4px">No hay movimientos del banco con ese importe y fecha cercana (aún puede que no hayas volcado el extracto).</div>'}</div>
+       <div class="field span2"><label>Notas</label><textarea id="dg-notas">${esc(d.NOTAS||'')}</textarea></div>
+     </div>`,
+    `<button class="btn btn-secondary" onclick="closeModal()">Cancelar</button>
+     <button class="btn btn-secondary" style="color:var(--red)" onclick="_docsGuardar('${esc(String(id))}','DESCARTADO')">Descartar</button>
+     <button class="btn btn-secondary" onclick="_docsGuardar('${esc(String(id))}','LEIDO')">Guardar</button>
+     <button class="btn btn-primary" onclick="_docsGuardar('${esc(String(id))}','CONFIRMADO')">✓ Confirmar</button>`);
+}
+async function _docsGuardar(id, estado) {
+  const v = k => (document.getElementById(k)||{}).value || '';
+  const fecha = v('dg-fecha'), total = v('dg-total'), prov = v('dg-prov').trim();
+  if (estado === 'CONFIRMADO' && (!fecha || !(_docsNum(total) > 0) || !prov)) { showToast('Para confirmar hacen falta proveedor, fecha y total','error'); return; }
+  const row = { ESTADO: estado, TIPO_DOC: v('dg-tipo'), CATEGORIA: v('dg-cat'), PROVEEDOR: prov, NIF: v('dg-nif').trim(), NUM_DOC: v('dg-num').trim(),
+    FECHA_DOC: fecha, TOTAL: total === '' ? '' : _docsNum(total), BASE: v('dg-base') === '' ? '' : _docsNum(v('dg-base')), IVA: v('dg-iva') === '' ? '' : _docsNum(v('dg-iva')),
+    ID_BANCO: v('dg-banco'), TRIMESTRE: fecha ? fecha.slice(0,4)+'-T'+(Math.floor((parseInt(fecha.slice(5,7),10)-1)/3)+1) : '', NOTAS: v('dg-notas').trim() };
+  try {
+    await writeToSheet('DOCS_GASTO', row, id);
+    await loadAllData(); closeModal(); showToast(estado==='CONFIRMADO'?'Documento confirmado':estado==='DESCARTADO'?'Documento descartado':'Guardado');
+    _asesTabActivo = 'docs'; _asesRender();
+  } catch(e) { showToast('Error: '+(e.message||e),'error'); }
+}
+
+function modalEnvioAsesoria() {
+  const per = _docsPeriodo(), rg = _docsRango(per);
+  const docs = (DB.docsGasto||[]);
+  const conf = docs.filter(d => d.ESTADO==='CONFIRMADO' && String(d.FECHA_DOC||'')>=rg.ini && String(d.FECHA_DOC||'')<=rg.fin).length;
+  const pend = docs.filter(d => d.ESTADO==='NUEVO' || d.ESTADO==='LEIDO').length;
+  const vinc = new Set(docs.filter(d => d.ESTADO!=='DESCARTADO' && d.ID_BANCO).map(d => String(d.ID_BANCO)));
+  const sin = (DB.bancoHistorico||[]).filter(r => r.TIPO==='G' && String(r.FECHA||'')>=rg.ini && String(r.FECHA||'')<=rg.fin && !vinc.has(String(r.ID))).length;
+  openModal('Envío a la asesoría · '+per.anyo+' T'+per.t,
+    `<div style="font-size:13px;line-height:1.7;margin-bottom:10px">
+       <div>📎 <strong>${conf}</strong> documentos confirmados en el trimestre</div>
+       <div style="color:${pend?'var(--amber)':'inherit'}">${pend?'⚠':'✓'} <strong>${pend}</strong> documentos por revisar (no se incluirán hasta confirmarlos)</div>
+       <div style="color:${sin?'var(--amber)':'inherit'}">${sin?'⚠':'✓'} <strong>${sin}</strong> movimientos del banco sin justificante (irán en un índice aparte)</div>
+     </div>
+     <p style="font-size:12px;color:var(--text3);margin-bottom:10px">Se crea la carpeta <em>SM ACADEMIA / Envíos asesoría / ${per.anyo}-T${per.t}</em> con los documentos ordenados por proveedor, impuestos/Seguridad Social/embargos, facturas emitidas y dos índices en Excel. Si ya existía, se regenera.</p>
+     <div class="field"><label>Email de la asesoría</label><input id="env-email" type="email" value="${_DOCS_EMAIL_ASESORIA}"></div>
+     <div id="env-res" style="font-size:13px;margin-top:10px"></div>`,
+    `<button class="btn btn-secondary" onclick="closeModal()">Cerrar</button>
+     <button class="btn btn-secondary" id="env-btn-prep" onclick="_docsEnviar(false)">Solo preparar carpeta</button>
+     <button class="btn btn-primary" id="env-btn-send" onclick="_docsEnviar(true)">✉ Preparar, compartir y enviar</button>`);
+}
+async function _docsEnviar(enviar, enlacePublico) {
+  const per = _docsPeriodo();
+  const email = (document.getElementById('env-email')||{}).value || _DOCS_EMAIL_ASESORIA;
+  if (enviar && !enlacePublico && !confirm('Se compartirá la carpeta con '+email+' y se le enviará un email con el enlace. ¿Continuar?')) return;
+  const bs = ['env-btn-prep','env-btn-send'].map(i=>document.getElementById(i)); bs.forEach(b=>{ if (b) b.disabled = true; });
+  const res = document.getElementById('env-res'); if (res) res.innerHTML = '⏳ Preparando carpeta en Drive… (puede tardar un minuto)';
+  try {
+    const r = await _docsPost({ action: 'PREPARAR_ENVIO_ASESORIA', anyo: per.anyo, trimestre: per.t, enviar, email, enlacePublico: !!enlacePublico });
+    if (r.necesitaEnlacePublico) {
+      if (confirm(r.error)) return _docsEnviar(true, true);
+      if (res) res.innerHTML = '<span style="color:var(--amber)">No se compartió. La carpeta está preparada: '+'<a href="'+esc(r.url)+'" target="_blank">abrir en Drive</a></span>';
+    } else if (!r.ok) {
+      if (res) res.innerHTML = '<span style="color:var(--red)">'+esc(r.error||'Error')+'</span>';
+    } else {
+      if (res) res.innerHTML = `<div style="color:var(--green)">✓ ${r.documentos} documentos · ${r.emitidas} facturas emitidas · ${r.sinJustificante} movimientos sin justificante${r.enviado?`<br>✉ Enviado a ${esc(r.enviado)}${r.compartido==='enlace'?' (cualquiera con el enlace)':''}`:''}</div>
+        <div style="margin-top:6px"><a href="${esc(r.url)}" target="_blank" class="btn btn-sm btn-secondary">📁 Abrir carpeta</a></div>
+        ${r.errores&&r.errores.length?`<div style="color:var(--amber);font-size:11px;margin-top:6px">⚠ ${r.errores.length} archivos no se copiaron: ${esc(r.errores.slice(0,3).join(' · '))}</div>`:''}`;
+    }
+  } catch(e) { if (res) res.innerHTML = '<span style="color:var(--red)">'+esc(e.message||'Error')+'</span>'; }
+  bs.forEach(b=>{ if (b) b.disabled = false; });
 }
 
 async function _asesCargarDrive(facs) {

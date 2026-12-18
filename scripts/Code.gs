@@ -113,6 +113,12 @@ function doPost(e) {
       result = getOldDBFacturas_();
     } else if (action === 'IMPORTAR_FACTURAS_HISTORICAS') {
       result = importarFacturasHistoricas_(body.filas || []);
+    } else if (action === 'ESCANEAR_DOCS_GASTO') {
+      result = escanearDocsGasto_();
+    } else if (action === 'LEER_DOC_GASTO') {
+      result = leerDocGasto_(body.id);
+    } else if (action === 'PREPARAR_ENVIO_ASESORIA') {
+      result = prepararEnvioAsesoria_(body);
     } else if (action === 'PREPARAR_ASESORIA_DRIVE') {
       result = prepararAsesoriaEnDrive_(body.anyo || 2026);
     } else if (action === 'OBTENER_PDF_B64') {
@@ -212,6 +218,7 @@ function getAllData() {
     serviciosReservas:       sheetToJSON(book, 'SERVICIOS_RESERVAS'),
     reservas:                sheetToJSON(book, 'RESERVAS'),
     abonados:                sheetToJSON(book, 'ABONADOS'),
+    docsGasto:               sheetToJSON(book, 'DOCS_GASTO'),
   };
 }
 
@@ -635,6 +642,7 @@ function nextId_(sheet, sheetName, headers) {
     'ENCUESTAS_SATISFACCION': 'ENC-',
     'PAGADORES_EXTERNOS':     'PE-',
     'FIRMAS_PROTOCOLO':       'FIRMA-',
+    'DOCS_GASTO':             'DG-',
   };
 
   var prefix  = PREFIX_MAP[sheetName];
@@ -1395,6 +1403,243 @@ function importarFacturasHistoricas_(filas) {
 
     return { ok: true, count: count };
   } catch(e) {
+    return { ok: false, error: e.toString() };
+  }
+}
+
+
+// ===========================================================================
+//  DOCUMENTACIÓN DE GASTOS PARA LA ASESORÍA
+//  Flujo: foto/PDF a Drive (carpeta PROOVEDORES FACTURAS/<proveedor>) → la app escanea la
+//  carpeta, lee los datos con la API de Claude y los vincula a movimientos del banco → cada
+//  trimestre se prepara una carpeta compartida con la asesoría + índice y se avisa por email.
+//  La clave se guarda en Propiedades del script: ANTHROPIC_API_KEY (no va en el código).
+// ===========================================================================
+var DOCS_MODELO_LECTURA_ = 'claude-sonnet-5-5';
+
+function _docsSheet_() {
+  var sh = ss_().getSheetByName('DOCS_GASTO');
+  if (!sh) throw new Error('Falta la hoja DOCS_GASTO');
+  return sh;
+}
+function _docsHdr_(sh) {
+  return sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(function(h) { return String(h).trim(); });
+}
+function _fmtDG_(n) { return 'DG-' + (n < 10 ? '00' + n : n < 100 ? '0' + n : String(n)); }
+
+// Recorre la carpeta de proveedores y da de alta en DOCS_GASTO los archivos nuevos
+function escanearDocsGasto_() {
+  try {
+    var sh  = _docsSheet_();
+    var hdr = _docsHdr_(sh);
+    var iDrive = hdr.indexOf('ID_DRIVE');
+    var vistos = {};
+    if (sh.getLastRow() > 1) {
+      sh.getRange(2, iDrive + 1, sh.getLastRow() - 1, 1).getValues().forEach(function(r) { vistos[String(r[0])] = true; });
+    }
+    var base = parseInt(String(nextId_(sh, 'DOCS_GASTO', hdr)).replace('DG-', ''), 10) || 1;
+    var hoy  = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+    var filas = [];
+
+    (function recorre(carpeta, nombre) {
+      var fs = carpeta.getFiles();
+      while (fs.hasNext()) {
+        var f  = fs.next();
+        var mt = f.getMimeType();
+        if (!(mt === 'application/pdf' || mt.indexOf('image/') === 0)) continue;
+        if (vistos[f.getId()]) continue;
+        var o = { ID: _fmtDG_(base + filas.length), ID_DRIVE: f.getId(), ARCHIVO: f.getName(), CARPETA: nombre,
+                  URL: f.getUrl(), ESTADO: 'NUEVO', FECHA_ALTA: hoy };
+        filas.push(hdr.map(function(h) { return o[h] !== undefined ? o[h] : ''; }));
+      }
+      var ds = carpeta.getFolders();
+      while (ds.hasNext()) { var d = ds.next(); recorre(d, d.getName()); }
+    })(DriveApp.getFolderById(DRIVE_FAC_RECIBIDAS_), '');
+
+    if (filas.length) {
+      sh.getRange(sh.getLastRow() + 1, 1, filas.length, hdr.length).setValues(filas);
+    }
+    return { ok: true, nuevos: filas.length };
+  } catch (e) {
+    return { ok: false, error: e.toString() };
+  }
+}
+
+function _trimDe_(fecha) {
+  var m = String(fecha || '').match(/^(\d{4})-(\d{2})/);
+  return m ? m[1] + '-T' + (Math.floor((parseInt(m[2], 10) - 1) / 3) + 1) : '';
+}
+
+// Lee un documento de Drive con la API de Claude y rellena sus datos (queda en estado LEIDO)
+function leerDocGasto_(id) {
+  try {
+    var key = PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY');
+    if (!key) return { ok: false, error: 'Falta la propiedad ANTHROPIC_API_KEY (Configuración del proyecto → Propiedades del script)' };
+    var sh  = _docsSheet_();
+    var hdr = _docsHdr_(sh);
+    var ids = sh.getRange(2, 1, Math.max(sh.getLastRow() - 1, 1), 1).getValues();
+    var fila = -1;
+    for (var i = 0; i < ids.length; i++) { if (String(ids[i][0]) === String(id)) { fila = i + 2; break; } }
+    if (fila < 0) return { ok: false, error: 'Documento no encontrado: ' + id };
+    var reg = {};
+    sh.getRange(fila, 1, 1, hdr.length).getValues()[0].forEach(function(v, j) { reg[hdr[j]] = v; });
+
+    var set = function(o) {
+      Object.keys(o).forEach(function(k) { var c = hdr.indexOf(k); if (c >= 0) sh.getRange(fila, c + 1).setValue(o[k]); });
+    };
+    var file = DriveApp.getFileById(reg.ID_DRIVE);
+    var blob = file.getBlob();
+    var mt   = blob.getContentType();
+    var bytes = blob.getBytes();
+    var okImg = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
+    var bloque;
+    if (mt === 'application/pdf') {
+      bloque = { type: 'document', source: { type: 'base64', media_type: mt, data: Utilities.base64Encode(bytes) } };
+    } else if (okImg.indexOf(mt) >= 0) {
+      if (bytes.length > 5 * 1024 * 1024) { set({ ERROR_LECTURA: 'Imagen de más de 5 MB: reduce su tamaño o sube un PDF' }); return { ok: false, error: 'Imagen demasiado grande' }; }
+      bloque = { type: 'image', source: { type: 'base64', media_type: mt, data: Utilities.base64Encode(bytes) } };
+    } else {
+      set({ ERROR_LECTURA: 'Formato no admitido (' + mt + '). Sube JPG, PNG o PDF' });
+      return { ok: false, error: 'Formato no admitido: ' + mt };
+    }
+
+    var prompt = 'Eres un asistente contable español. Lee este documento y responde SOLO con un objeto JSON (sin texto fuera de él) con estas claves: '
+      + 'tipo_doc (FACTURA, TICKET, RECIBO, JUSTIFICANTE_PAGO, MODELO_TRIBUTARIO, SEGURIDAD_SOCIAL, EMBARGO u OTRO), '
+      + 'proveedor (razón social de quien emite el documento), nif (NIF/CIF del emisor), num_doc (número de factura o documento), '
+      + 'fecha_doc (YYYY-MM-DD; fecha de emisión), base (base imponible, número), iva (importe de IVA/IGIC, número), '
+      + 'total (importe total, número con punto decimal), '
+      + 'categoria (MATERIAL, ALQUILER, SEGURO, TRANSPORTE, PUBLICIDAD, SUMINISTROS, SERVICIOS, IMPUESTOS, SEG_SOCIAL, EMBARGO u OTROS), '
+      + 'notas (opcional: si el receptor no es SM Academia / Antonio Samuel Martín Rivera, o si algo no se lee bien). '
+      + 'Si un dato no aparece usa null. No inventes datos.';
+    var resp = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
+      method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+      headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' },
+      payload: JSON.stringify({ model: DOCS_MODELO_LECTURA_, max_tokens: 800,
+        messages: [{ role: 'user', content: [bloque, { type: 'text', text: prompt }] }] })
+    });
+    var cod = resp.getResponseCode();
+    var txt = resp.getContentText();
+    if (cod !== 200) { set({ ERROR_LECTURA: 'API ' + cod + ': ' + txt.slice(0, 200) }); return { ok: false, error: 'API ' + cod }; }
+    var salida = JSON.parse(txt);
+    var t = (salida.content && salida.content[0] && salida.content[0].text) || '';
+    var ini = t.indexOf('{'), fin = t.lastIndexOf('}');
+    if (ini < 0 || fin < ini) { set({ ERROR_LECTURA: 'Respuesta sin datos' }); return { ok: false, error: 'Respuesta sin datos' }; }
+    var d = JSON.parse(t.slice(ini, fin + 1));
+    var num = function(v) { if (v === null || v === undefined || v === '') return ''; var n = parseFloat(String(v).replace(',', '.')); return isNaN(n) ? '' : n; };
+    var cambios = {
+      TIPO_DOC: d.tipo_doc || '', PROVEEDOR: d.proveedor || reg.CARPETA || '', NIF: d.nif || '', NUM_DOC: d.num_doc || '',
+      FECHA_DOC: d.fecha_doc || '', BASE: num(d.base), IVA: num(d.iva), TOTAL: num(d.total), CATEGORIA: d.categoria || '',
+      TRIMESTRE: _trimDe_(d.fecha_doc), ERROR_LECTURA: '', NOTAS: d.notas || reg.NOTAS || '',
+    };
+    if (String(reg.ESTADO) !== 'CONFIRMADO') cambios.ESTADO = 'LEIDO';
+    set(cambios);
+    return { ok: true, id: id, datos: cambios };
+  } catch (e) {
+    return { ok: false, error: e.toString() };
+  }
+}
+
+function _csvEsc_(v) {
+  var s = String(v === null || v === undefined ? '' : v).replace(/"/g, '""');
+  return '"' + s + '"';
+}
+function _slug_(s) {
+  return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'SIN-NOMBRE';
+}
+
+// Prepara la carpeta trimestral para la asesoría (copias ordenadas + índices), la comparte y avisa por email.
+// p: { anyo, trimestre, enviar, email, enlacePublico }
+function prepararEnvioAsesoria_(p) {
+  try {
+    var anyo = parseInt(p.anyo, 10), tr = parseInt(p.trimestre, 10);
+    if (!anyo || !(tr >= 1 && tr <= 4)) return { ok: false, error: 'Periodo no válido' };
+    var tz = Session.getScriptTimeZone();
+    var desde = Utilities.formatDate(new Date(anyo, (tr - 1) * 3, 1), tz, 'yyyy-MM-dd');
+    var hasta = Utilities.formatDate(new Date(anyo, tr * 3, 0), tz, 'yyyy-MM-dd');
+    var book  = ss_();
+    var enRango = function(f) { f = String(f || '').slice(0, 10); return f >= desde && f <= hasta; };
+
+    var docs  = sheetToJSON(book, 'DOCS_GASTO').filter(function(d) { return String(d.ESTADO) === 'CONFIRMADO' && enRango(d.FECHA_DOC); });
+    var pend  = sheetToJSON(book, 'DOCS_GASTO').filter(function(d) { return String(d.ESTADO) !== 'CONFIRMADO' && String(d.ESTADO) !== 'DESCARTADO'; }).length;
+    var banco = sheetToJSON(book, 'BANCO_HISTORICO').filter(function(r) { return String(r.TIPO) === 'G' && enRango(r.FECHA); });
+    var vinc  = {};
+    docs.forEach(function(d) { if (d.ID_BANCO) vinc[String(d.ID_BANCO)] = true; });
+    var sinDoc = banco.filter(function(r) { return !vinc[String(r.ID)]; });
+
+    var raiz  = DriveApp.getFolderById(DRIVE_SM_ROOT_);
+    var envios = _goc_(raiz, 'Envíos asesoría');
+    var dest  = _goc_(envios, anyo + '-T' + tr);
+    // Se regenera: se vacía lo generado antes (son solo copias)
+    var fi = dest.getFiles();   while (fi.hasNext()) fi.next().setTrashed(true);
+    var di = dest.getFolders(); while (di.hasNext()) di.next().setTrashed(true);
+
+    var fRec = _goc_(dest, '1 · Facturas recibidas (gastos)');
+    var fImp = _goc_(dest, '2 · Impuestos, Seguridad Social y embargos');
+    var fEmi = _goc_(dest, '3 · Facturas emitidas');
+    var fInd = _goc_(dest, '0 · Índices');
+
+    var cats = { IMPUESTOS: 1, SEG_SOCIAL: 1, EMBARGO: 1 }, tipos = { MODELO_TRIBUTARIO: 1, SEGURIDAD_SOCIAL: 1, EMBARGO: 1 };
+    var copiados = 0, errores = [];
+    var porProv = {};
+    docs.forEach(function(d) {
+      try {
+        var f   = DriveApp.getFileById(d.ID_DRIVE);
+        var ext = (String(d.ARCHIVO).match(/\.[A-Za-z0-9]+$/) || [''])[0];
+        var nombre = String(d.FECHA_DOC).slice(0, 10) + '_' + _slug_(d.PROVEEDOR) + '_' + String(d.TOTAL).replace('.', ',') + (d.NUM_DOC ? '_' + _slug_(d.NUM_DOC) : '') + ext;
+        var esImp = tipos[d.TIPO_DOC] || cats[d.CATEGORIA];
+        var carpeta = esImp ? fImp : (porProv[d.PROVEEDOR] = porProv[d.PROVEEDOR] || _goc_(fRec, _slug_(d.PROVEEDOR)));
+        f.makeCopy(nombre, carpeta);
+        copiados++;
+      } catch (e) { errores.push((d.ARCHIVO || d.ID) + ': ' + e.message); }
+    });
+
+    // Facturas emitidas del periodo (PDF en la carpeta FACTURAS)
+    var emitidas = 0;
+    var ef = DriveApp.getFolderById(DRIVE_FAC_EMITIDAS_).getFiles();
+    while (ef.hasNext()) {
+      var x = ef.next();
+      var cr = Utilities.formatDate(x.getDateCreated(), tz, 'yyyy-MM-dd');
+      if (enRango(cr) && x.getMimeType() === 'application/pdf') { x.makeCopy(x.getName(), fEmi); emitidas++; }
+    }
+
+    // Índices CSV (separador ;, con BOM para Excel)
+    var bom = '\ufeff';
+    var l1 = [['Fecha', 'Proveedor', 'NIF', 'Nº documento', 'Base', 'IVA', 'Total', 'Categoría', 'Tipo', 'Movimiento banco', 'Archivo'].map(_csvEsc_).join(';')];
+    docs.sort(function(a, b) { return String(a.FECHA_DOC).localeCompare(String(b.FECHA_DOC)); }).forEach(function(d) {
+      l1.push([d.FECHA_DOC, d.PROVEEDOR, d.NIF, d.NUM_DOC, d.BASE, d.IVA, d.TOTAL, d.CATEGORIA, d.TIPO_DOC, d.ID_BANCO || 'SIN VINCULAR', d.ARCHIVO].map(_csvEsc_).join(';'));
+    });
+    fInd.createFile('indice_documentos_' + anyo + '-T' + tr + '.csv', bom + l1.join('\r\n'), 'text/csv');
+    var l2 = [['Fecha', 'Concepto', 'Importe', 'Categoría'].map(_csvEsc_).join(';')];
+    sinDoc.forEach(function(r) { l2.push([r.FECHA, r.CONCEPTO, r.IMPORTE, r['CATEGORÍA'] || r.CATEGORIA || ''].map(_csvEsc_).join(';')); });
+    fInd.createFile('movimientos_banco_sin_justificante_' + anyo + '-T' + tr + '.csv', bom + l2.join('\r\n'), 'text/csv');
+
+    var res = { ok: true, url: dest.getUrl(), documentos: copiados, emitidas: emitidas, sinJustificante: sinDoc.length,
+                pendientesDeConfirmar: pend, errores: errores, periodo: anyo + '-T' + tr, compartido: false };
+
+    if (p.enviar) {
+      var email = String(p.email || EMAIL_EMPRESA.asesoria).trim();
+      try {
+        dest.addViewer(email);
+        res.compartido = 'persona';
+      } catch (e) {
+        if (!p.enlacePublico) return { ok: false, necesitaEnlacePublico: true, url: dest.getUrl(),
+          error: 'No se pudo compartir con ' + email + ' (puede que no sea una cuenta de Google). ¿Compartir con cualquiera que tenga el enlace?' };
+        dest.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+        res.compartido = 'enlace';
+      }
+      MailApp.sendEmail({
+        to: email, replyTo: EMAIL_EMPRESA.direccion, name: 'SM Academia',
+        subject: 'SM Academia — Documentación ' + anyo + ' T' + tr + ' (gastos, impuestos e ingresos)',
+        body: 'Hola,\n\nTenéis disponible la documentación del ' + tr + 'º trimestre de ' + anyo + ' de SM Academia en esta carpeta de Drive:\n\n' + dest.getUrl() + '\n\n'
+          + '• Facturas recibidas (gastos), por proveedor: ' + copiados + ' documentos\n'
+          + '• Facturas emitidas: ' + emitidas + '\n'
+          + '• En "0 · Índices" está el listado de documentos y los movimientos del banco todavía sin justificante (' + sinDoc.length + ').\n\n'
+          + 'Cualquier duda o documento que falte, escribidnos.\n\nUn saludo,\nSM Academia'
+      });
+      res.enviado = email;
+    }
+    return res;
+  } catch (e) {
     return { ok: false, error: e.toString() };
   }
 }
