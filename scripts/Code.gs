@@ -1425,7 +1425,7 @@ var DOCS_LABORALES_ = {
   CONTRATO:     'Contrato laboral',
   COPIA_BASICA: 'Copia básica',
   MODELO_145:   'Modelo 145',
-  TRANSPARENCIA:'Información condiciones trabajo'
+  TRANSPARENCIA:'Documento informativo elementos esenciales'
 };
 
 function _nombreTrab_(p) {

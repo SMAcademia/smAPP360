@@ -10820,7 +10820,7 @@ const _DOCS_LAB = [
   { tipo:'CONTRATO',      icono:'📝', titulo:'Contrato laboral',                  desc:'Contrato firmado por las dos partes.' },
   { tipo:'COPIA_BASICA',  icono:'📑', titulo:'Copia básica del contrato',         desc:'Copia básica sellada (SEPE / Contrat@).' },
   { tipo:'MODELO_145',    icono:'🧾', titulo:'Modelo 145',                        desc:'Comunicación de datos al pagador (IRPF), firmado y fechado.' },
-  { tipo:'TRANSPARENCIA', icono:'📋', titulo:'Información de condiciones de trabajo', desc:'Documento de transparencia sobre tus condiciones de trabajo, firmado.' },
+  { tipo:'TRANSPARENCIA', icono:'📋', titulo:'Documento informativo de elementos esenciales del contrato', desc:'Documento de transparencia sobre tus condiciones de trabajo, firmado.' },
 ];
 const _DOCS_ASESORIA_EMAIL = 'info@vgasesoria.es';
 
@@ -10993,7 +10993,8 @@ function _docsMatrizAdminHtml() {
       <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
         <div><div class="card-title" style="margin:0">Entrega a la asesoría</div>
           <div style="font-size:12px;color:var(--text3);margin-top:2px">${completos} de ${trabs.length} trabajadores con la documentación completa y validada</div></div>
-        <button class="btn btn-primary" style="margin-left:auto" ${todoOk?'':'disabled'} onclick="modalEnviarDocsLaborales()">✉ Enviar a la asesoría</button>
+        ${_docsPendientesValidar() ? `<button class="btn btn-secondary" style="margin-left:auto" onclick="_docsValidarTodos()">✓ Validar los ${_docsPendientesValidar()} pendientes</button>` : ''}
+        <button class="btn btn-primary" style="${_docsPendientesValidar()?'':'margin-left:auto'}" ${todoOk?'':'disabled'} onclick="modalEnviarDocsLaborales()">✉ Enviar a la asesoría</button>
       </div>
       ${todoOk ? '<div style="font-size:12px;color:var(--green);margin-top:8px">✓ Todo completo: ya se puede enviar.</div>'
                : `<div style="font-size:12px;color:var(--amber);margin-top:8px">Se habilitará cuando todos estén completos y validados. Faltan ${faltanTotal} documentos${faltanLista.length ? ' · ' + esc(faltanLista.join(' · ')) : ''}.</div>`}
@@ -11010,6 +11011,14 @@ function _docsMatrizAdminHtml() {
 }
 function isFamiliaRol(p) { return String(p.ROL||'').toUpperCase() === 'FAMILIA'; }
 
+async function _docsValidarTodos() {
+  const lista = (DB.docsPersonal||[]).filter(d => d.ESTADO === 'SUBIDO');
+  if (!lista.length) return;
+  if (!confirm('Se validarán '+lista.length+' documentos subidos. Abre antes los que quieras comprobar (pulsa su celda en la tabla). ¿Validar todos?')) return;
+  const hoy = new Date().toISOString().slice(0,10); let ok = 0;
+  for (const d of lista) { try { await writeToSheet('DOCS_PERSONAL', { ESTADO:'VALIDADO', VALIDADO_POR:String(currentUser.id), FECHA_VALIDACION:hoy }, d.ID); ok++; } catch(e) {} }
+  await loadAllData(); showToast(ok+' documentos validados', ok === lista.length ? 'success' : 'error'); _refreshBadgeDocs(); documentacionSec();
+}
 async function _docsExcluir(idMon, valor) {
   try { await writeToSheet('PERSONAL', { REQUIERE_DOCS: valor }, idMon); await loadAllData(); documentacionSec(); }
   catch(e) { showToast('Error: ' + (e.message||e), 'error'); }
