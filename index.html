@@ -10353,243 +10353,278 @@ async function _firmarContratoAmpaConfirmar(templateDocId, titulo) {
   }
 }
 
-async function modalFirmaPDF(fileId, titulo) {
-  _pfSigImg = null; _pfPdfBytes = null; _pfPdfDoc = null;
-  _pfPagina = 1; _pfSigPx = 40; _pfSigPy = 40;
+// ═════════════════════════════════════════════════════════════════�
+//  FIRMA DE PDF ASISTIDA
+//  Lee el PDF, propone dónde firmar (junto a «Firma del trabajador», «Fdo.», etc.) y, si el documento
+//  exige firma en todas las páginas, propone una rúbrica en cada hoja. La firma se dibuja una vez y
+//  puede guardarse en el dispositivo para el resto de documentos.
+// ═════════════════════════════════════════════════════════════════�
+let _pf = null;
+const _pfKey = () => 'sm_firma_' + (currentUser?.id || '');
+function _pfGuardada() { try { return localStorage.getItem(_pfKey()) || ''; } catch(_) { return ''; } }
 
+function _pfB64(bytes) { let s = ''; const k = 0x8000; for (let i = 0; i < bytes.length; i += k) s += String.fromCharCode.apply(null, bytes.subarray(i, i + k)); return btoa(s); }
+function _pfImg(src) { return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; }); }
+
+// Firma dibujada → PNG transparente recortado (el trazo no tapa el texto del documento)
+function _pfTransparente(canvas) {
+  const c = document.createElement('canvas'); c.width = canvas.width; c.height = canvas.height;
+  const x = c.getContext('2d'); x.drawImage(canvas, 0, 0);
+  const d = x.getImageData(0, 0, c.width, c.height); const a = d.data;
+  let x0 = c.width, y0 = c.height, x1 = 0, y1 = 0;
+  for (let i = 0; i < a.length; i += 4) {
+    const g = Math.min(a[i], a[i+1], a[i+2]);
+    const alpha = Math.max(0, Math.min(255, (255 - g) * 1.4));
+    a[i] = a[i+1] = a[i+2] = 20; a[i+3] = alpha;
+    if (alpha > 25) { const px = (i/4) % c.width, py = Math.floor((i/4) / c.width); if (px<x0) x0=px; if (px>x1) x1=px; if (py<y0) y0=py; if (py>y1) y1=py; }
+  }
+  x.putImageData(d, 0, 0);
+  if (x1 <= x0 || y1 <= y0) return c.toDataURL('image/png');
+  const pad = 6; x0 = Math.max(0, x0-pad); y0 = Math.max(0, y0-pad); x1 = Math.min(c.width, x1+pad); y1 = Math.min(c.height, y1+pad);
+  const o = document.createElement('canvas'); o.width = x1-x0; o.height = y1-y0;
+  o.getContext('2d').drawImage(c, x0, y0, o.width, o.height, 0, 0, o.width, o.height);
+  return o.toDataURL('image/png');
+}
+
+async function modalFirmaPDF(fileId, titulo, opts) {
+  _pf = { fileId, titulo, opts: opts || {}, sigImg: null, aspect: 0.3, pdfBytes: null, pdfDoc: null, nPag: 0, pag: 1, todas: false, firma: null, rub: null, pags: [], info: '' };
+  const guardada = _pfGuardada();
   openModal('✍️ ' + titulo, `
-    <p style="font-size:13px;color:var(--text2);margin:0 0 10px">
-      <strong>Paso 1 de 2</strong> — Dibuja tu firma</p>
+    <p style="font-size:13px;color:var(--text2);margin:0 0 10px"><strong>Paso 1 de 2</strong> — Tu firma</p>
+    ${guardada ? `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;padding:10px;border:1px solid var(--border2);border-radius:8px">
+        <img src="${guardada}" style="height:48px;background:#fff;border:1px solid var(--border2);border-radius:4px;padding:3px">
+        <button class="btn btn-primary" onclick="_pfUsarGuardada()">Usar mi firma guardada →</button>
+        <button class="btn btn-sm btn-secondary" onclick="_pfBorrarGuardada()">Borrar</button></div>
+      <p style="font-size:12px;color:var(--text3);margin:0 0 6px">o dibuja una nueva:</p>` : ''}
     <div style="border:1px solid var(--border2);border-radius:8px;overflow:hidden;background:#fff">
-      <canvas id="pf-canvas" width="500" height="130"
-        style="display:block;width:100%;cursor:crosshair;touch-action:none"></canvas>
+      <canvas id="pf-canvas" width="500" height="130" style="display:block;width:100%;cursor:crosshair;touch-action:none"></canvas>
     </div>
+    <label style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--text2);margin-top:8px"><input type="checkbox" id="pf-guardar" checked> Guardar mi firma en este dispositivo para los próximos documentos</label>
     <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px">
       <button class="btn btn-sm btn-secondary" onclick="_pfLimpiar()">🗑 Limpiar</button>
-      <button id="btn-pf-next" class="btn btn-primary" disabled
-        onclick="_pfPasoPosicion('${esc(fileId)}','${esc(titulo)}')">Siguiente →</button>
+      <button id="btn-pf-next" class="btn btn-primary" disabled onclick="_pfPasoPosicion()">Siguiente →</button>
     </div>`);
-
-  const canvas = document.getElementById('pf-canvas');
-  const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#fff'; ctx.fillRect(0,0,500,130);
-  ctx.strokeStyle = '#111'; ctx.lineWidth = 2.5;
-  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  const canvas = document.getElementById('pf-canvas'); const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0,0,500,130); ctx.strokeStyle = '#111'; ctx.lineWidth = 2.5; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   let drawing = false;
-  const pos = e => {
-    const r = canvas.getBoundingClientRect();
-    const s = e.touches ? e.touches[0] : e;
-    return { x: (s.clientX-r.left)*(500/r.width), y: (s.clientY-r.top)*(130/r.height) };
-  };
-  const start = e => { drawing=true; const p=pos(e); ctx.beginPath(); ctx.moveTo(p.x,p.y); };
-  const move  = e => {
-    if (!drawing) return; const p=pos(e);
-    ctx.lineTo(p.x,p.y); ctx.stroke(); ctx.beginPath(); ctx.moveTo(p.x,p.y);
-    document.getElementById('btn-pf-next').disabled = false;
-  };
-  canvas.addEventListener('mousedown', start);
-  canvas.addEventListener('mousemove', move);
-  canvas.addEventListener('mouseup', ()=>drawing=false);
-  canvas.addEventListener('mouseleave', ()=>drawing=false);
-  canvas.addEventListener('touchstart', e=>{e.preventDefault();start(e);},{passive:false});
-  canvas.addEventListener('touchmove',  e=>{e.preventDefault();move(e);},{passive:false});
-  canvas.addEventListener('touchend', ()=>drawing=false);
+  const pos = e => { const r = canvas.getBoundingClientRect(); const t = e.touches ? e.touches[0] : e; return { x: (t.clientX-r.left)*(500/r.width), y: (t.clientY-r.top)*(130/r.height) }; };
+  const start = e => { drawing = true; const q = pos(e); ctx.beginPath(); ctx.moveTo(q.x, q.y); };
+  const move  = e => { if (!drawing) return; const q = pos(e); ctx.lineTo(q.x, q.y); ctx.stroke(); ctx.beginPath(); ctx.moveTo(q.x, q.y); document.getElementById('btn-pf-next').disabled = false; };
+  canvas.addEventListener('mousedown', start); canvas.addEventListener('mousemove', move);
+  canvas.addEventListener('mouseup', () => drawing = false); canvas.addEventListener('mouseleave', () => drawing = false);
+  canvas.addEventListener('touchstart', e => { e.preventDefault(); start(e); }, { passive:false });
+  canvas.addEventListener('touchmove',  e => { e.preventDefault(); move(e); },  { passive:false });
+  canvas.addEventListener('touchend', () => drawing = false);
 }
-
 function _pfLimpiar() {
-  const canvas = document.getElementById('pf-canvas');
-  if (!canvas) return;
-  const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#fff'; ctx.fillRect(0,0,500,130);
+  const c = document.getElementById('pf-canvas'); if (!c) return;
+  const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0,0,500,130);
   document.getElementById('btn-pf-next').disabled = true;
 }
+function _pfBorrarGuardada() { try { localStorage.removeItem(_pfKey()); } catch(_) {} modalFirmaPDF(_pf.fileId, _pf.titulo, _pf.opts); }
+async function _pfUsarGuardada() { _pf.sigImg = _pfGuardada(); const im = await _pfImg(_pf.sigImg); _pf.aspect = im.naturalHeight / im.naturalWidth; return _pfVisor(); }
+async function _pfPasoPosicion() {
+  const canvas = document.getElementById('pf-canvas'); if (!canvas) return;
+  _pf.sigImg = _pfTransparente(canvas);
+  if (document.getElementById('pf-guardar')?.checked) { try { localStorage.setItem(_pfKey(), _pf.sigImg); } catch(_) {} }
+  const im = await _pfImg(_pf.sigImg); _pf.aspect = im.naturalHeight / im.naturalWidth;
+  return _pfVisor();
+}
 
-async function _pfPasoPosicion(fileId, titulo) {
-  const canvas = document.getElementById('pf-canvas');
-  if (!canvas) return;
-  // Exportar firma con fondo blanco
-  const off = document.createElement('canvas');
-  off.width=500; off.height=130;
-  const octx = off.getContext('2d');
-  octx.fillStyle='#fff'; octx.fillRect(0,0,500,130);
-  octx.drawImage(canvas,0,0);
-  _pfSigImg = off.toDataURL('image/jpeg',0.85);
+// ── Lectura del PDF y propuesta de firma ──────────────────────────────────
+const _PF_ANCLAS = [
+  { p: 4, re: /firma\s*(del|de la|del\/la|de el)?\s*(el\/la\s*)?(trabajador|trabajadora|empleado|empleada|interesado|interesada|perceptor|perceptora)/i },
+  { p: 3, re: /^\s*(el|la|el\/la|los)?\s*(trabajador|trabajadora|trabajador\/a|empleado|empleada|empleado\/a)\s*[:.]?\s*$/i },
+  { p: 2, re: /(firma|fdo\.?|firmado|recib[ií]|enterado|conforme)\s*[:.]?\s*(del?|de la)?\s*(trabajador|trabajadora|trabajador\/a|empleado|empleada)?\s*[:.]?\s*$/i },
+];
+const _PF_HINT_TODAS = /(r[uú]brica|r[uú]bri|firma|firmar|visar|inicial).{0,60}(todas|cada).{0,25}(p[aá]gina|hoja)|todas las (p[aá]ginas|hojas)|cada una de las (p[aá]ginas|hojas)/i;
 
-  openModal('✍️ ' + titulo, `
-    <p style="font-size:13px;color:var(--text2);margin:0 0 8px">
-      <strong>Paso 2 de 2</strong> — Arrastra la firma al lugar correcto del documento</p>
-    <div id="pf-loading" style="text-align:center;padding:40px;color:var(--text3)">
-      Cargando documento…</div>
+async function _pfAnalizar() {
+  const pags = [];
+  for (let i = 1; i <= _pf.nPag; i++) {
+    const page = await _pf.pdfDoc.getPage(i);
+    const vp = page.getViewport({ scale: 1 });
+    const tc = await page.getTextContent();
+    const items = tc.items.filter(it => it.str && it.str.trim())
+      .map(it => ({ s: it.str, x: it.transform[4], y: it.transform[5], w: it.width || 0, h: Math.abs(it.height) || Math.abs(it.transform[3]) || 10 }));
+    pags.push({ w: vp.width, h: vp.height, items, rot: page.rotate || 0 });
+  }
+  _pf.pags = pags;
+  const todoTexto = pags.map(p => p.items.map(i => i.s).join(' ')).join(' ');
+  const hint = _PF_HINT_TODAS.test(todoTexto);
+
+  // Candidatos de ancla: etiquetas cortas en la mitad inferior de cada página
+  let mejor = null;
+  pags.forEach((pg, idx) => {
+    if (pg.rot) return;
+    pg.items.forEach(it => {
+      const t = it.s.trim();
+      if (t.length > 48 || it.y > pg.h * 0.6) return;
+      const a = _PF_ANCLAS.find(an => an.re.test(t));
+      if (!a) return;
+      const score = a.p * 10 + (idx === pags.length - 1 ? 6 : 0) + (1 - it.y / pg.h) * 3;
+      if (!mejor || score > mejor.score) mejor = { score, page: idx + 1, it, texto: t };
+    });
+  });
+  const w = Math.min(130, 60 / Math.max(0.1, _pf.aspect)), h = w * _pf.aspect;
+  if (mejor) {
+    const pg = pags[mejor.page - 1], it = mejor.it;
+    const cands = [
+      { x: it.x, y: it.y + it.h + 3 },                       // encima de la etiqueta
+      { x: it.x + it.w + 8, y: it.y - h * 0.25 },            // a la derecha
+      { x: it.x, y: it.y - h - 3 },                           // debajo
+    ];
+    const mejorC = cands.map(c => ({ ...c, col: _pfColisiones(pg, c.x, c.y, w, h) })).sort((a, b) => a.col - b.col)[0];
+    _pf.firma = { page: mejor.page, x: Math.max(8, Math.min(pg.w - w - 8, mejorC.x)), y: Math.max(8, Math.min(pg.h - h - 8, mejorC.y)), w };
+    _pf.info = `Firma propuesta en la página ${mejor.page}, junto a «${mejor.texto}».`;
+  } else {
+    const pg = pags[pags.length - 1];
+    let y = 70; for (let k = 0; k < 8 && _pfColisiones(pg, pg.w - w - 50, y, w, h) > 0; k++) y += 24;
+    _pf.firma = { page: pags.length, x: pg.w - w - 50, y, w };
+    _pf.info = 'No he encontrado el sitio de la firma (¿es un escaneo?). La propongo abajo a la derecha de la última página; muévela si hace falta.';
+  }
+  // Rúbrica (firma pequeña) en el margen inferior derecho
+  const rw = Math.min(62, 28 / Math.max(0.1, _pf.aspect)), rh = rw * _pf.aspect, ref = pags[0];
+  let ry = 20; for (let k = 0; k < 5 && _pfColisiones(ref, ref.w - rw - 26, ry, rw, rh) > 0; k++) ry += 16;
+  _pf.rub = { fx: (ref.w - rw - 26) / ref.w, fy: ry / ref.h, fw: rw / ref.w };
+
+  const kw = /contrato|acuerdo|condiciones de trabajo|transparencia/i.test(_pf.titulo);
+  _pf.todas = pags.length > 1 && (hint || (_pf.opts.todas !== undefined ? !!_pf.opts.todas : kw));
+  if (hint) _pf.info += ' El documento pide firmar todas las páginas.';
+}
+function _pfColisiones(pg, x, y, w, h) {
+  const x1 = x + w, y1 = y + h; let n = 0;
+  pg.items.forEach(it => { if (it.x < x1 && it.x + it.w > x && it.y < y1 && it.y + it.h > y) n++; });
+  return n;
+}
+
+async function _pfVisor() {
+  openModal('✍️ ' + _pf.titulo, `
+    <p style="font-size:13px;color:var(--text2);margin:0 0 6px"><strong>Paso 2 de 2</strong> — Revisa dónde se firma</p>
+    <div id="pf-loading" style="text-align:center;padding:40px;color:var(--text3)">Leyendo el documento…</div>
     <div id="pf-viewer" style="display:none">
-      <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:12px">
+      <div id="pf-info" style="font-size:12px;background:var(--bg2);border-radius:6px;padding:8px 10px;margin-bottom:8px;color:var(--text2)"></div>
+      <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin-bottom:8px"><input type="checkbox" id="pf-todas" onchange="_pfToggleTodas(this.checked)"> Firmar todas las páginas (rúbrica en cada hoja)</label>
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:12px;flex-wrap:wrap">
         <button class="btn btn-sm btn-secondary" id="btn-pf-prev" onclick="_pfCambiarPag(-1)">‹</button>
         <span id="pf-pag-info" style="color:var(--text2)"></span>
         <button class="btn btn-sm btn-secondary" id="btn-pf-next2" onclick="_pfCambiarPag(1)">›</button>
+        <button class="btn btn-sm btn-secondary" style="margin-left:auto" onclick="_pfFirmaAqui()">Poner la firma completa en esta página</button>
       </div>
-      <div id="pf-canvas-wrap" style="position:relative;border:1px solid var(--border2);border-radius:6px;overflow:hidden;background:#555;cursor:default;user-select:none">
+      <div id="pf-canvas-wrap" style="position:relative;border:1px solid var(--border2);border-radius:6px;overflow:hidden;background:#555;user-select:none;touch-action:pan-y">
         <canvas id="pf-render" style="display:block;width:100%"></canvas>
-        <img id="pf-sig-drag" src="${_pfSigImg}"
-          style="position:absolute;left:${_pfSigPx}px;top:${_pfSigPy}px;width:${_pfSigW}px;height:${_pfSigH}px;cursor:grab;border:2px dashed #2e7d32;border-radius:4px;opacity:0.85">
+        <img id="pf-ov-firma" src="${_pf.sigImg}" style="position:absolute;cursor:grab;border:2px dashed #2e7d32;border-radius:3px;background:rgba(255,255,255,.35);touch-action:none">
+        <img id="pf-ov-rub" src="${_pf.sigImg}" style="position:absolute;cursor:grab;border:2px dashed #1565c0;border-radius:3px;background:rgba(255,255,255,.35);touch-action:none;display:none">
       </div>
-      <p style="font-size:11px;color:var(--text3);margin:6px 0 0">
-        ↕ Arrastra la firma verde al lugar donde debe aparecer</p>
+      <p style="font-size:11px;color:var(--text3);margin:6px 0 0">Verde: firma completa · Azul: rúbrica de las demás páginas. Arrástralas si no están bien colocadas.</p>
     </div>
     <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
-      <button class="btn btn-secondary" onclick="modalFirmaPDF('${esc(fileId)}','${esc(titulo)}')">← Volver</button>
-      <button id="btn-pf-firmar" class="btn btn-primary" disabled
-        onclick="_pfConfirmar('${esc(fileId)}','${esc(titulo)}')">✍️ Firmar documento</button>
+      <button class="btn btn-secondary" onclick="modalFirmaPDF(_pf.fileId,_pf.titulo,_pf.opts)">← Volver</button>
+      <button id="btn-pf-firmar" class="btn btn-primary" disabled onclick="_pfConfirmar()">✍️ Firmar documento</button>
     </div>`);
-
   try {
     await _cargarLibsPDF();
-    const r = await fetch(GAS_URL, { method:'POST', body: JSON.stringify({
-      action:'OBTENER_PDF_B64', fileId
-    })});
+    const r = await fetch(GAS_URL, { method:'POST', body: JSON.stringify({ action:'OBTENER_PDF_B64', fileId: _pf.fileId }) });
     const d = await r.json();
-    if (!d.ok) { document.getElementById('pf-loading').textContent='Error: '+d.error; return; }
-
-    const raw = atob(d.b64);
-    _pfPdfBytes = new Uint8Array(raw.length);
-    for (let i=0;i<raw.length;i++) _pfPdfBytes[i]=raw.charCodeAt(i);
-
-    _pfPdfDoc  = await window.pdfjsLib.getDocument({ data: _pfPdfBytes }).promise;
-    _pfNumPags = _pfPdfDoc.numPages;
-    _pfPagina  = _pfNumPags; // última página (donde suele ir la firma)
-
+    if (!d.ok) { document.getElementById('pf-loading').textContent = 'Error: ' + d.error; return; }
+    const raw = atob(d.b64); _pf.pdfBytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) _pf.pdfBytes[i] = raw.charCodeAt(i);
+    _pf.nombre = d.nombre || _pf.titulo;
+    _pf.pdfDoc = await window.pdfjsLib.getDocument({ data: _pf.pdfBytes.slice(0) }).promise;
+    _pf.nPag = _pf.pdfDoc.numPages;
+    await _pfAnalizar();
+    _pf.pag = _pf.firma.page;
     document.getElementById('pf-loading').style.display = 'none';
-    document.getElementById('pf-viewer').style.display  = 'block';
-    document.getElementById('btn-pf-firmar').disabled   = false;
-    await _pfRenderPagina();
-    _pfIniciarDrag();
-  } catch(e) {
-    document.getElementById('pf-loading').textContent = 'Error cargando PDF: '+e.message;
-  }
+    document.getElementById('pf-viewer').style.display = 'block';
+    document.getElementById('pf-info').textContent = _pf.info;
+    const chk = document.getElementById('pf-todas'); chk.checked = _pf.todas; chk.disabled = _pf.nPag < 2;
+    document.getElementById('btn-pf-firmar').disabled = false;
+    await _pfRenderPagina(); _pfIniciarDrag();
+  } catch(e) { const l = document.getElementById('pf-loading'); if (l) l.textContent = 'Error cargando el PDF: ' + e.message; }
 }
 
 async function _pfRenderPagina() {
-  const page   = await _pfPdfDoc.getPage(_pfPagina);
-  const canvas = document.getElementById('pf-render');
-  if (!canvas) return;
-  const wrap   = document.getElementById('pf-canvas-wrap');
-  const wrapW  = wrap.clientWidth || 660;
-  const vp0    = page.getViewport({ scale: 1 });
-  const scale  = wrapW / vp0.width;
-  const vp     = page.getViewport({ scale });
-  canvas.width  = vp.width;
-  canvas.height = vp.height;
-  canvas.style.height = vp.height + 'px';
-  await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
-
-  const info = document.getElementById('pf-pag-info');
-  if (info) info.textContent = `Página ${_pfPagina} / ${_pfNumPags}`;
-  const prev = document.getElementById('btn-pf-prev');
-  const next = document.getElementById('btn-pf-next2');
-  if (prev) prev.disabled = _pfPagina <= 1;
-  if (next) next.disabled = _pfPagina >= _pfNumPags;
-
-  // Posicionar firma en la zona inferior si es la primera vez
-  const sig = document.getElementById('pf-sig-drag');
-  if (sig) { sig.style.left = _pfSigPx+'px'; sig.style.top = _pfSigPy+'px'; }
-}
-
-async function _pfCambiarPag(delta) {
-  const nueva = _pfPagina + delta;
-  if (nueva < 1 || nueva > _pfNumPags) return;
-  _pfPagina = nueva;
-  await _pfRenderPagina();
-}
-
-function _pfIniciarDrag() {
-  const sig  = document.getElementById('pf-sig-drag');
+  const page = await _pf.pdfDoc.getPage(_pf.pag);
+  const canvas = document.getElementById('pf-render'); if (!canvas) return;
   const wrap = document.getElementById('pf-canvas-wrap');
-  if (!sig || !wrap) return;
-
-  const getXY = e => {
-    const s = e.touches ? e.touches[0] : e;
-    const r = wrap.getBoundingClientRect();
-    return { x: s.clientX - r.left, y: s.clientY - r.top };
+  const vp0 = page.getViewport({ scale: 1 });
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const cssW = wrap.clientWidth || 340;
+  const vp = page.getViewport({ scale: (cssW / vp0.width) * dpr });
+  canvas.width = vp.width; canvas.height = vp.height;
+  canvas.style.height = (vp.height / dpr) + 'px';
+  await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+  document.getElementById('pf-pag-info').textContent = `Página ${_pf.pag} / ${_pf.nPag}`;
+  document.getElementById('btn-pf-prev').disabled  = _pf.pag <= 1;
+  document.getElementById('btn-pf-next2').disabled = _pf.pag >= _pf.nPag;
+  _pfPosicionarOverlays();
+}
+function _pfEscala() { const pg = _pf.pags[_pf.pag - 1]; const c = document.getElementById('pf-render'); return { pg, s: (c.clientWidth || 340) / pg.w }; }
+function _pfPosicionarOverlays() {
+  const { pg, s } = _pfEscala();
+  const f = document.getElementById('pf-ov-firma'), r = document.getElementById('pf-ov-rub');
+  const mostrarF = _pf.firma.page === _pf.pag;
+  f.style.display = mostrarF ? '' : 'none';
+  if (mostrarF) { const h = _pf.firma.w * _pf.aspect; f.style.left = (_pf.firma.x * s) + 'px'; f.style.top = ((pg.h - _pf.firma.y - h) * s) + 'px'; f.style.width = (_pf.firma.w * s) + 'px'; f.style.height = (h * s) + 'px'; }
+  const mostrarR = _pf.todas && !mostrarF;
+  r.style.display = mostrarR ? '' : 'none';
+  if (mostrarR) { const rw = _pf.rub.fw * pg.w, rh = rw * _pf.aspect; r.style.left = (_pf.rub.fx * pg.w * s) + 'px'; r.style.top = ((pg.h - _pf.rub.fy * pg.h - rh) * s) + 'px'; r.style.width = (rw * s) + 'px'; r.style.height = (rh * s) + 'px'; }
+}
+async function _pfCambiarPag(delta) { const n = _pf.pag + delta; if (n < 1 || n > _pf.nPag) return; _pf.pag = n; await _pfRenderPagina(); }
+function _pfToggleTodas(v) { _pf.todas = !!v; _pfPosicionarOverlays(); }
+function _pfFirmaAqui() {
+  const pg = _pf.pags[_pf.pag - 1]; const h = _pf.firma.w * _pf.aspect;
+  _pf.firma.page = _pf.pag; _pf.firma.x = Math.min(_pf.firma.x, pg.w - _pf.firma.w - 8); _pf.firma.y = Math.min(Math.max(8, _pf.firma.y), pg.h - h - 8);
+  _pfPosicionarOverlays();
+}
+function _pfIniciarDrag() {
+  const wrap = document.getElementById('pf-canvas-wrap');
+  let activo = null, ox = 0, oy = 0;
+  const xy = e => { const t = e.touches ? e.touches[0] : e; const r = wrap.getBoundingClientRect(); return { x: t.clientX - r.left, y: t.clientY - r.top }; };
+  const ini = (tipo) => e => { e.preventDefault(); activo = tipo; const el = document.getElementById(tipo === 'f' ? 'pf-ov-firma' : 'pf-ov-rub'); const q = xy(e); ox = q.x - el.offsetLeft; oy = q.y - el.offsetTop; };
+  const mov = e => {
+    if (!activo) return; e.preventDefault();
+    const { pg, s } = _pfEscala(); const el = document.getElementById(activo === 'f' ? 'pf-ov-firma' : 'pf-ov-rub');
+    const q = xy(e); const left = Math.max(0, Math.min(wrap.clientWidth - el.offsetWidth, q.x - ox)); const top = Math.max(0, Math.min(wrap.clientHeight - el.offsetHeight, q.y - oy));
+    el.style.left = left + 'px'; el.style.top = top + 'px';
+    if (activo === 'f') { _pf.firma.x = left / s; _pf.firma.y = pg.h - top / s - el.offsetHeight / s; }
+    else { _pf.rub.fx = (left / s) / pg.w; _pf.rub.fy = (pg.h - top / s - el.offsetHeight / s) / pg.h; }
   };
-
-  const startDrag = e => {
-    e.preventDefault();
-    _pfDragging = true; sig.style.cursor='grabbing';
-    const p = getXY(e);
-    _pfDragOx = p.x - sig.offsetLeft;
-    _pfDragOy = p.y - sig.offsetTop;
-  };
-  const moveDrag = e => {
-    if (!_pfDragging) return; e.preventDefault();
-    const p = getXY(e);
-    _pfSigPx = Math.max(0, Math.min(wrap.clientWidth  - _pfSigW, p.x - _pfDragOx));
-    _pfSigPy = Math.max(0, Math.min(wrap.clientHeight - _pfSigH, p.y - _pfDragOy));
-    sig.style.left = _pfSigPx+'px'; sig.style.top = _pfSigPy+'px';
-  };
-  const endDrag = () => { _pfDragging=false; sig.style.cursor='grab'; };
-
-  sig.addEventListener('mousedown', startDrag);
-  wrap.addEventListener('mousemove', moveDrag);
-  wrap.addEventListener('mouseup', endDrag);
-  sig.addEventListener('touchstart', startDrag, {passive:false});
-  wrap.addEventListener('touchmove', moveDrag, {passive:false});
-  wrap.addEventListener('touchend', endDrag);
+  const fin = () => { activo = null; };
+  ['pf-ov-firma','pf-ov-rub'].forEach((id, k) => { const el = document.getElementById(id); el.addEventListener('mousedown', ini(k ? 'r' : 'f')); el.addEventListener('touchstart', ini(k ? 'r' : 'f'), { passive:false }); });
+  wrap.addEventListener('mousemove', mov); wrap.addEventListener('touchmove', mov, { passive:false });
+  wrap.addEventListener('mouseup', fin); wrap.addEventListener('touchend', fin); wrap.addEventListener('mouseleave', fin);
 }
 
-async function _pfConfirmar(fileId, titulo) {
+async function _pfConfirmar() {
   const btn = document.getElementById('btn-pf-firmar');
-  if (btn) { btn.disabled=true; btn.textContent='Firmando…'; }
-
+  if (btn) { btn.disabled = true; btn.textContent = 'Firmando…'; }
   try {
-    const canvas = document.getElementById('pf-render');
-    const wrap   = document.getElementById('pf-canvas-wrap');
-    if (!canvas||!wrap) throw new Error('Canvas no encontrado');
-
-    // Calcular escala: px del canvas HTML → puntos del PDF
-    const page    = await _pfPdfDoc.getPage(_pfPagina);
-    const vp1     = page.getViewport({ scale: 1 });
-    const scaleX  = vp1.width  / canvas.width;
-    const scaleY  = vp1.height / canvas.height;
-
-    // PDF-lib: origen abajo-izquierda; HTML: origen arriba-izquierda
-    const pdfX   = _pfSigPx * scaleX;
-    const pdfY   = vp1.height - (_pfSigPy + _pfSigH) * scaleY;
-    const pdfW   = _pfSigW * scaleX;
-    const pdfH   = _pfSigH * scaleY;
-
-    // Cargar PDF con pdf-lib
     const { PDFDocument } = window.PDFLib;
-    const pdfDoc  = await PDFDocument.load(_pfPdfBytes);
-    const pdfPage = pdfDoc.getPage(_pfPagina - 1); // pdf-lib usa índice 0
-
-    // Embed firma JPEG
-    const sigData  = _pfSigImg.replace(/^data:image\/jpeg;base64,/, '');
-    const sigBytes = Uint8Array.from(atob(sigData), c => c.charCodeAt(0));
-    const sigEmbed = await pdfDoc.embedJpg(sigBytes);
-
-    pdfPage.drawImage(sigEmbed, { x: pdfX, y: pdfY, width: pdfW, height: pdfH });
-
-    const pdfOut  = await pdfDoc.save();
-    const pdfB64  = btoa(String.fromCharCode(...new Uint8Array(pdfOut)));
-
-    // Recuperar nombre original
-    const rNombre = await fetch(GAS_URL, {method:'POST', body:JSON.stringify({
-      action:'OBTENER_PDF_B64', fileId
-    })});
-    const dNombre = await rNombre.json();
-    const nombre  = dNombre.nombre || titulo;
-
-    const r = await fetch(GAS_URL, { method:'POST', body: JSON.stringify({
-      action:'GUARDAR_PDF_FIRMADO_PERSONAL', pdfB64, nombre
-    })});
-    const d = await r.json();
-    if (!d.ok) throw new Error(d.error);
-
-    closeModal();
-    showToast('PDF firmado guardado correctamente', 'success');
-    // Abrir el PDF firmado en nueva pestaña
-    window.open(d.url, '_blank');
+    const pdfDoc = await PDFDocument.load(_pf.pdfBytes);
+    const png = await pdfDoc.embedPng(Uint8Array.from(atob(_pf.sigImg.split(',')[1]), c => c.charCodeAt(0)));
+    const n = pdfDoc.getPageCount();
+    for (let i = 1; i <= n; i++) {
+      const page = pdfDoc.getPage(i - 1); const W = page.getWidth(), H = page.getHeight();
+      if (i === _pf.firma.page) page.drawImage(png, { x: _pf.firma.x, y: _pf.firma.y, width: _pf.firma.w, height: _pf.firma.w * _pf.aspect });
+      else if (_pf.todas) { const rw = _pf.rub.fw * W; page.drawImage(png, { x: _pf.rub.fx * W, y: _pf.rub.fy * H, width: rw, height: rw * _pf.aspect }); }
+    }
+    const b64 = _pfB64(new Uint8Array(await pdfDoc.save()));
+    const o = _pf.opts;
+    if (o.tipo && o.idMon) {
+      const r = await (await fetch(GAS_URL, { method:'POST', body: JSON.stringify({ action:'SUBIR_DOC_PERSONAL', monitorId: String(o.idMon), tipo: o.tipo,
+        nombre: _pf.titulo + '.pdf', mime: 'application/pdf', b64, subidoPor: String(currentUser.id), validar: false }) })).json();
+      if (!r.ok) throw new Error(r.error || 'No se pudo guardar');
+      await loadAllData(); closeModal();
+      showToast('Documento firmado y enviado. Queda pendiente de validación', 'success'); _refreshBadgeDocs(); documentacionSec();
+    } else {
+      const d = await (await fetch(GAS_URL, { method:'POST', body: JSON.stringify({ action:'GUARDAR_PDF_FIRMADO_PERSONAL', pdfB64: b64, nombre: _pf.nombre || _pf.titulo }) })).json();
+      if (!d.ok) throw new Error(d.error);
+      closeModal(); showToast('PDF firmado guardado correctamente', 'success'); window.open(d.url, '_blank');
+    }
   } catch(e) {
-    showToast('Error al firmar: '+e.message, 'error');
-    if (btn) { btn.disabled=false; btn.textContent='✍️ Firmar documento'; }
+    showToast('Error al firmar: ' + e.message, 'error');
+    if (btn) { btn.disabled = false; btn.textContent = '✍️ Firmar documento'; }
   }
 }
 
@@ -10809,7 +10844,7 @@ function _docsEstadoTrab(idMon) {
   return {
     items,
     completos:  items.filter(i => i.estado === 'VALIDADO' || i.estado === 'NO_APLICA').length,
-    faltan:     items.filter(i => i.estado === 'FALTA' || i.estado === 'RECHAZADO'),
+    faltan:     items.filter(i => i.estado === 'FALTA' || i.estado === 'RECHAZADO' || i.estado === 'POR_FIRMAR'),
     porValidar: items.filter(i => i.estado === 'SUBIDO'),
   };
 }
@@ -10842,6 +10877,7 @@ function _refreshBadgeDocs() {
 
 const _DOC_CHIP = {
   FALTA:      ['badge-red',   'Falta'],
+  POR_FIRMAR: ['badge-amber', 'Pendiente de tu firma'],
   SUBIDO:     ['badge-amber', 'En revisión'],
   VALIDADO:   ['badge-green', '✓ Validado'],
   RECHAZADO:  ['badge-red',   'Rechazado'],
@@ -10857,8 +10893,9 @@ function _docsChecklistTrabHtml() {
   const filas = e.items.map(({def, doc, estado}) => {
     const [bc, bt] = _DOC_CHIP[estado] || _DOC_CHIP.FALTA;
     const subir = estado === 'VALIDADO' || estado === 'NO_APLICA' ? '' : `
+      ${estado==='POR_FIRMAR' ? `<button class="btn btn-sm btn-primary" style="margin-bottom:6px" onclick="_docsFirmarTrab('${id}','${def.tipo}')">✍️ Firmar en la app</button><br>` : ''}
       <label class="btn btn-sm ${estado==='FALTA'||estado==='RECHAZADO'?'btn-primary':'btn-secondary'}" style="cursor:pointer;margin:0">
-        ${estado==='SUBIDO'?'Cambiar archivo':'📷 Subir foto o PDF'}
+        ${estado==='SUBIDO'?'Cambiar archivo':estado==='POR_FIRMAR'?'Subir ya firmado':'📷 Subir foto o PDF'}
         <input type="file" accept="image/*,application/pdf" style="display:none" onchange="_docsSubirTrab('${id}','${def.tipo}',this)">
       </label>`;
     return `<div style="display:flex;gap:12px;align-items:flex-start;padding:12px 0;border-bottom:1px solid var(--border)">
@@ -10867,6 +10904,7 @@ function _docsChecklistTrabHtml() {
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><strong style="font-size:14px">${esc(def.titulo)}</strong><span class="badge ${bc}" style="font-size:11px">${bt}</span></div>
         <div style="font-size:12px;color:var(--text3);margin-top:2px">${esc(def.desc)}</div>
         ${estado==='RECHAZADO' && doc?.NOTAS ? `<div style="font-size:12px;color:var(--red);margin-top:4px">Motivo: ${esc(doc.NOTAS)}</div>` : ''}
+        ${estado==='POR_FIRMAR' ? `<div style="font-size:12px;color:var(--amber);margin-top:4px">La empresa te ha dejado este documento para que lo firmes. <a href="${esc(doc.URL)}" target="_blank" rel="noopener">Leerlo</a></div>` : ''}
         ${doc && estado!=='FALTA' && estado!=='NO_APLICA' ? `<div style="font-size:11px;color:var(--text3);margin-top:2px">Subido el ${esc(fmtFecha(doc.FECHA_SUBIDA))}</div>` : ''}
       </div>
       <div style="flex-shrink:0">${subir}</div>
@@ -10906,14 +10944,19 @@ function _docsArchivoB64(file) {
     img.src = url;
   });
 }
-async function _docsSubirArchivo(idMon, tipo, file, validar) {
+async function _docsSubirArchivo(idMon, tipo, file, validar, estado) {
   const { b64, mime } = await _docsArchivoB64(file);
   const res = await fetch(GAS_URL, { method: 'POST', body: JSON.stringify({ action: 'SUBIR_DOC_PERSONAL', monitorId: String(idMon), tipo, nombre: file.name, mime, b64,
-    subidoPor: String(currentUser.id), validar: !!validar }) });
+    subidoPor: String(currentUser.id), validar: !!validar, estado: estado || '' }) });
   const r = await res.json().catch(() => ({ ok:false, error:'Respuesta no válida del servidor' }));
   if (!r.ok) throw new Error(r.error || 'No se pudo subir');
   await loadAllData();
   return r;
+}
+function _docsFirmarTrab(idMon, tipo) {
+  const d = _docVigente(idMon, tipo); if (!d || !d.ID_DRIVE) return;
+  const def = _DOCS_LAB.find(x => x.tipo === tipo);
+  modalFirmaPDF(d.ID_DRIVE, def.titulo, { tipo, idMon: String(idMon), todas: tipo !== 'MODELO_145' });
 }
 async function _docsSubirTrab(idMon, tipo, input) {
   const file = input.files && input.files[0]; if (!file) return;
@@ -10932,8 +10975,8 @@ function _docsMatrizAdminHtml() {
   const todoOk = trabs.length > 0 && faltanTotal === 0;
   const celda = (t, def) => {
     const est = _docEstado(t.ID_MONITOR, def.tipo);
-    const ico = { FALTA:'✗', SUBIDO:'⏳', VALIDADO:'✓', RECHAZADO:'⚠', NO_APLICA:'—' }[est];
-    const col = { FALTA:'var(--red)', SUBIDO:'var(--amber)', VALIDADO:'var(--green)', RECHAZADO:'var(--red)', NO_APLICA:'var(--text3)' }[est];
+    const ico = { FALTA:'✗', SUBIDO:'⏳', VALIDADO:'✓', RECHAZADO:'⚠', NO_APLICA:'—', POR_FIRMAR:'✍' }[est];
+    const col = { FALTA:'var(--red)', SUBIDO:'var(--amber)', VALIDADO:'var(--green)', RECHAZADO:'var(--red)', NO_APLICA:'var(--text3)', POR_FIRMAR:'var(--amber)' }[est];
     return `<td style="text-align:center"><button class="btn btn-sm btn-secondary" style="min-width:38px;font-weight:700;color:${col}" title="${esc(def.titulo)}: ${est}" onclick="modalDocPersonal('${esc(String(t.ID_MONITOR))}','${def.tipo}')">${ico}</button></td>`;
   };
   const filas = estados.map(({t, e}) => `<tr>
@@ -10993,16 +11036,19 @@ function modalDocPersonal(idMon, tipo) {
      ${est==='NO_APLICA' && doc?.NOTAS ? `<div style="font-size:12px;color:var(--text3);margin-bottom:8px">Motivo: ${esc(doc.NOTAS)}</div>` : ''}
      <div style="margin-bottom:12px"><label class="btn btn-sm btn-secondary" style="cursor:pointer;margin:0">⬆ Subir / reemplazar archivo (queda validado)
         <input type="file" accept="image/*,application/pdf" style="display:none" onchange="_docsSubirAdmin('${esc(String(idMon))}','${tipo}',this)"></label></div>
+     ${['CONTRATO','MODELO_145','TRANSPARENCIA'].includes(tipo) ? `<div style="margin-bottom:12px"><label class="btn btn-sm btn-secondary" style="cursor:pointer;margin:0">✍ Subir PDF para que lo firme el trabajador
+        <input type="file" accept="application/pdf" style="display:none" onchange="_docsSubirAdmin('${esc(String(idMon))}','${tipo}',this,'POR_FIRMAR')"></label>
+        <div style="font-size:11px;color:var(--text3);margin-top:4px">La app lee el PDF, propone dónde firma y, si hace falta, rubrica todas las páginas.</div></div>` : ''}
      <div class="field"><label>Motivo (para rechazar o marcar «no aplica»)</label><input id="dp-motivo" placeholder="Ej.: foto borrosa, falta una cara…"></div>`,
     `<button class="btn btn-secondary" onclick="closeModal()">Cerrar</button>
      <button class="btn btn-secondary" onclick="_docsDecidir('${esc(String(idMon))}','${tipo}','NO_APLICA')">No aplica</button>
      ${doc && est!=='NO_APLICA' ? `<button class="btn btn-secondary" style="color:var(--red)" onclick="_docsDecidir('${esc(String(idMon))}','${tipo}','RECHAZADO')">Rechazar</button>` : ''}
      ${doc && est==='SUBIDO' ? `<button class="btn btn-primary" onclick="_docsDecidir('${esc(String(idMon))}','${tipo}','VALIDADO')">✓ Validar</button>` : ''}`);
 }
-async function _docsSubirAdmin(idMon, tipo, input) {
+async function _docsSubirAdmin(idMon, tipo, input, estado) {
   const file = input.files && input.files[0]; if (!file) return;
   showToast('Subiendo…','info');
-  try { await _docsSubirArchivo(idMon, tipo, file, true); closeModal(); showToast('Documento subido y validado'); _refreshBadgeDocs(); documentacionSec(); }
+  try { await _docsSubirArchivo(idMon, tipo, file, estado !== 'POR_FIRMAR', estado); closeModal(); showToast(estado === 'POR_FIRMAR' ? 'Documento listo para que lo firme el trabajador' : 'Documento subido y validado'); _refreshBadgeDocs(); documentacionSec(); }
   catch(e) { showToast(e.message || 'Error al subir', 'error'); input.value = ''; }
 }
 async function _docsDecidir(idMon, tipo, estado) {

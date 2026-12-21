@@ -1472,14 +1472,16 @@ function subirDocPersonal_(body) {
         }
       }
     }
-    var validar = body.validar === true;
+    var porFirmar = String(body.estado || '') === 'POR_FIRMAR';
+    if (porFirmar && mime !== 'application/pdf') return { ok: false, error: 'Para firmar en la app el documento debe ser un PDF' };
+    var validar = body.validar === true && !porFirmar;
     var res = appendRow('DOCS_PERSONAL', {
       ID_MONITOR: monitorId, TIPO: tipo, ARCHIVO: nombre, ID_DRIVE: archivo.getId(), URL: archivo.getUrl(),
-      ESTADO: validar ? 'VALIDADO' : 'SUBIDO', FECHA_SUBIDA: hoy, SUBIDO_POR: String(body.subidoPor || monitorId),
+      ESTADO: porFirmar ? 'POR_FIRMAR' : (validar ? 'VALIDADO' : 'SUBIDO'), FECHA_SUBIDA: hoy, SUBIDO_POR: String(body.subidoPor || monitorId),
       VALIDADO_POR: validar ? String(body.subidoPor || '') : '', FECHA_VALIDACION: validar ? hoy : '', NOTAS: ''
     });
     if (!res || !res.ok) return { ok: false, error: (res && res.error) || 'No se pudo registrar el documento' };
-    return { ok: true, id: res && res.id, url: archivo.getUrl(), fileId: archivo.getId(), estado: validar ? 'VALIDADO' : 'SUBIDO' };
+    return { ok: true, id: res && res.id, url: archivo.getUrl(), fileId: archivo.getId(), estado: porFirmar ? 'POR_FIRMAR' : (validar ? 'VALIDADO' : 'SUBIDO') };
   } catch (e) {
     return { ok: false, error: e.toString() };
   }
