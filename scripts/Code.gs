@@ -1465,30 +1465,35 @@ function subirDocPersonal_(body) {
     var nombre = DOCS_LABORALES_[tipo] + ' - ' + _nombreTrab_(trab) + ' - ' + hoy + permitidos[mime];
     var archivo = _carpetaLaboral_(trab).createFile(Utilities.newBlob(bytes, mime, nombre));
 
-    // El documento anterior del mismo tipo pasa a REEMPLAZADO (el archivo se conserva en Drive)
-    var sh = book.getSheetByName('DOCS_PERSONAL');
-    if (!sh) return { ok: false, error: 'Falta la hoja DOCS_PERSONAL' };
-    var hdr = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
-    if (sh.getLastRow() > 1) {
-      var vals = sh.getRange(2, 1, sh.getLastRow() - 1, hdr.length).getValues();
-      var iMon = hdr.indexOf('ID_MONITOR'), iTipo = hdr.indexOf('TIPO'), iEst = hdr.indexOf('ESTADO');
-      for (var r = 0; r < vals.length; r++) {
-        if (String(vals[r][iMon]) === monitorId && String(vals[r][iTipo]) === tipo && String(vals[r][iEst]) !== 'REEMPLAZADO') {
-          sh.getRange(r + 2, iEst + 1).setValue('REEMPLAZADO');
-        }
-      }
-    }
     var porFirmar = String(body.estado || '') === 'POR_FIRMAR';
     if (porFirmar && mime !== 'application/pdf') return { ok: false, error: 'Para firmar en la app el documento debe ser un PDF' };
     var validar = body.validar === true && !porFirmar;
-    var res = appendRow('DOCS_PERSONAL', {
-      ID_MONITOR: monitorId, TIPO: tipo, ARCHIVO: nombre, ID_DRIVE: archivo.getId(), URL: archivo.getUrl(),
-      ESTADO: porFirmar ? 'POR_FIRMAR' : (validar ? 'VALIDADO' : 'SUBIDO'), FECHA_SUBIDA: hoy, SUBIDO_POR: String(body.subidoPor || monitorId),
-      VALIDADO_POR: validar ? String(body.subidoPor || '') : '', FECHA_VALIDACION: validar ? hoy : '', NOTAS: '',
-      FIRMA_ESTADO: String(body.firmaEstado || ''), FIRMA_DETALLE: String(body.firmaDetalle || ''), FIRMA_ANALIZADO: body.firmaEstado ? hoy : ''
-    });
-    if (!res || !res.ok) return { ok: false, error: (res && res.error) || 'No se pudo registrar el documento' };
-    return { ok: true, id: res && res.id, url: archivo.getUrl(), fileId: archivo.getId(), estado: porFirmar ? 'POR_FIRMAR' : (validar ? 'VALIDADO' : 'SUBIDO') };
+    var sh = book.getSheetByName('DOCS_PERSONAL');
+    if (!sh) return { ok: false, error: 'Falta la hoja DOCS_PERSONAL' };
+
+    // Registro del documento: el archivo ya está en Drive, así que no se pierde por un bloqueo ocupado.
+    // Se reintenta la espera y, si sigue ocupado, se escribe igualmente (el ID se calcula bajo la fila libre).
+    var lock = LockService.getScriptLock(), got = false;
+    for (var intento = 0; intento < 3 && !got; intento++) { try { lock.waitLock(12000); got = true; } catch (eL) { Utilities.sleep(1000); } }
+    try {
+      var hdr = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
+      // El documento anterior del mismo tipo pasa a REEMPLAZADO (el archivo se conserva en Drive)
+      if (sh.getLastRow() > 1) {
+        var vals = sh.getRange(2, 1, sh.getLastRow() - 1, hdr.length).getValues();
+        var iMon = hdr.indexOf('ID_MONITOR'), iTipo = hdr.indexOf('TIPO'), iEst = hdr.indexOf('ESTADO');
+        for (var r = 0; r < vals.length; r++) {
+          if (String(vals[r][iMon]) === monitorId && String(vals[r][iTipo]) === tipo && String(vals[r][iEst]) !== 'REEMPLAZADO') sh.getRange(r + 2, iEst + 1).setValue('REEMPLAZADO');
+        }
+      }
+      var obj = {
+        ID: nextId_(sh, 'DOCS_PERSONAL', hdr), ID_MONITOR: monitorId, TIPO: tipo, ARCHIVO: nombre, ID_DRIVE: archivo.getId(), URL: archivo.getUrl(),
+        ESTADO: porFirmar ? 'POR_FIRMAR' : (validar ? 'VALIDADO' : 'SUBIDO'), FECHA_SUBIDA: hoy, SUBIDO_POR: String(body.subidoPor || monitorId),
+        VALIDADO_POR: validar ? String(body.subidoPor || '') : '', FECHA_VALIDACION: validar ? hoy : '', NOTAS: '',
+        FIRMA_ESTADO: String(body.firmaEstado || ''), FIRMA_DETALLE: String(body.firmaDetalle || ''), FIRMA_ANALIZADO: body.firmaEstado ? hoy : ''
+      };
+      _appendFilaTexto_(sh, hdr, hdr.map(function(h) { return obj[h] !== undefined ? obj[h] : ''; }));
+    } finally { if (got) { try { lock.releaseLock(); } catch (eR) {} } }
+    return { ok: true, id: obj.ID, url: archivo.getUrl(), fileId: archivo.getId(), estado: obj.ESTADO, sinBloqueo: !got };
   } catch (e) {
     return { ok: false, error: e.toString() };
   }
