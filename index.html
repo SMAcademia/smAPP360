@@ -10802,6 +10802,7 @@ function documentacionSec() {
         ${tabBtn('otros','📁 Otros documentos')}
       </div>
       ${cuerpo}`);
+    if (tab === 'personal') setTimeout(_docsAutoEscaneo, 400);
   } else {
     render(`${_docsChecklistTrabHtml()}${protCardsHtml}${misDocsCard}${cndsHtml}`);
   }
@@ -10993,8 +10994,9 @@ function _docsMatrizAdminHtml() {
       <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
         <div><div class="card-title" style="margin:0">Entrega a la asesoría</div>
           <div style="font-size:12px;color:var(--text3);margin-top:2px">${completos} de ${trabs.length} trabajadores con la documentación completa y validada</div></div>
-        ${_docsPendientesValidar() ? `<button class="btn btn-secondary" style="margin-left:auto" onclick="_docsValidarTodos()">✓ Validar los ${_docsPendientesValidar()} pendientes</button>` : ''}
-        <button class="btn btn-primary" style="${_docsPendientesValidar()?'':'margin-left:auto'}" ${todoOk?'':'disabled'} onclick="modalEnviarDocsLaborales()">✉ Enviar a la asesoría</button>
+        <button class="btn btn-secondary btn-sm" id="docs-btn-scan-p" style="margin-left:auto" title="Busca en Drive > CONTRATOS los documentos nuevos de cada trabajador" onclick="_docsEscanearPersonal(false)">🔄 Buscar en Drive</button>
+        ${_docsPendientesValidar() ? `<button class="btn btn-secondary" onclick="_docsValidarTodos()">✓ Validar los ${_docsPendientesValidar()} pendientes</button>` : ''}
+        <button class="btn btn-primary" ${todoOk?'':'disabled'} onclick="modalEnviarDocsLaborales()">✉ Enviar a la asesoría</button>
       </div>
       ${todoOk ? '<div style="font-size:12px;color:var(--green);margin-top:8px">✓ Todo completo: ya se puede enviar.</div>'
                : `<div style="font-size:12px;color:var(--amber);margin-top:8px">Se habilitará cuando todos estén completos y validados. Faltan ${faltanTotal} documentos${faltanLista.length ? ' · ' + esc(faltanLista.join(' · ')) : ''}.</div>`}
@@ -11011,6 +11013,22 @@ function _docsMatrizAdminHtml() {
 }
 function isFamiliaRol(p) { return String(p.ROL||'').toUpperCase() === 'FAMILIA'; }
 
+// Escanea Drive > SM EXTRAESCOLARES > CONTRATOS y registra los documentos nuevos de cada trabajador
+async function _docsEscanearPersonal(silencioso) {
+  const b = document.getElementById('docs-btn-scan-p'); if (b && !silencioso) { b.disabled = true; b.textContent = '⏳ Buscando…'; }
+  try {
+    const r = await (await fetch(GAS_URL, { method:'POST', body: JSON.stringify({ action:'ESCANEAR_DOCS_PERSONAL' }) })).json();
+    if (!r.ok) throw new Error(r.error || 'Error al escanear');
+    try { sessionStorage.setItem('sm_docs_scan', String(Date.now())); } catch(_) {}
+    if (r.nuevos) { await loadAllData(); _refreshBadgeDocs(); documentacionSec(); }
+    if (!silencioso || r.nuevos) showToast(r.nuevos ? r.nuevos + ' documento' + (r.nuevos>1?'s':'') + ' nuevo' + (r.nuevos>1?'s':'') + ' detectado' + (r.nuevos>1?'s':'') + ' en Drive' : 'No hay documentos nuevos en Drive' + (r.sinCoincidir && r.sinCoincidir.length ? ' · carpetas sin trabajador: ' + r.sinCoincidir.join(', ') : ''), r.nuevos ? 'success' : 'info');
+  } catch(e) { if (!silencioso) showToast(e.message || 'Error', 'error'); }
+  if (b && !silencioso) { b.disabled = false; b.textContent = '🔄 Buscar en Drive'; }
+}
+function _docsAutoEscaneo() {
+  let ult = 0; try { ult = parseInt(sessionStorage.getItem('sm_docs_scan') || '0', 10); } catch(_) {}
+  if (Date.now() - ult > 30*60*1000) _docsEscanearPersonal(true);
+}
 async function _docsValidarTodos() {
   const lista = (DB.docsPersonal||[]).filter(d => d.ESTADO === 'SUBIDO');
   if (!lista.length) return;

@@ -115,6 +115,8 @@ function doPost(e) {
       result = importarFacturasHistoricas_(body.filas || []);
     } else if (action === 'SUBIR_DOC_PERSONAL') {
       result = subirDocPersonal_(body);
+    } else if (action === 'ESCANEAR_DOCS_PERSONAL') {
+      result = escanearDocsPersonal_();
     } else if (action === 'ENVIAR_DOCS_LABORALES_ASESORIA') {
       result = enviarDocsLaboralesAsesoria_(body);
     } else if (action === 'ESCANEAR_DOCS_GASTO') {
@@ -1492,6 +1494,95 @@ function _requiereDocs_(p) {
   if (r.indexOf('S') === 0) return true;
   if (r.indexOf('N') === 0) return false;
   return ['MONITOR', 'ENTRENADOR', 'COORDINADOR'].indexOf(String(p.ROL || '').toUpperCase()) >= 0;
+}
+
+
+// ---------------------------------------------------------------------------
+//  Escaneo automático de la carpeta CONTRATOS (SM EXTRAESCOLARES / CONTRATOS / <nombre trabajador>)
+//  Clasifica por el nombre del archivo y lo registra en DOCS_PERSONAL (estado SUBIDO: queda por validar).
+// ---------------------------------------------------------------------------
+var DRIVE_CONTRATOS_ = '1XZVvz-j2BUQ013SQnxz6Md2K2Sa6dOaJ';
+
+function _normNom_(s) {
+  return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+function _simNombre_(a, b) {
+  var A = _normNom_(a).split(' ').filter(Boolean), B = _normNom_(b).split(' ').filter(Boolean);
+  if (!A.length || !B.length) return 0;
+  var inter = A.filter(function(x) { return B.indexOf(x) >= 0; }).length;
+  return inter / (A.length + B.length - inter);
+}
+function _clasificarDocLaboral_(nombre) {
+  var n = _normNom_(nombre);
+  if (/COPIA BASIC/.test(n))                    return 'COPIA_BASICA';
+  if (/MODELO 145|MODELO145/.test(n))           return 'MODELO_145';
+  if (/ELEMENTOS ESENCIALES|DOCUMENTO INFORMATIVO/.test(n)) return 'TRANSPARENCIA';
+  if (/^CONTRATO|CONTRATO DE TRABAJO/.test(n))  return 'CONTRATO';
+  if (/(^| )(DNI|NIE)( |$)|DOCUMENTO NACIONAL/.test(n)) return 'DNI';
+  return '';
+}
+
+function escanearDocsPersonal_() {
+  try {
+    var book = ss_();
+    var trabs = sheetToJSON(book, 'PERSONAL').filter(function(p) { return _requiereDocs_(p) && String(p.ACTIVO || 'SÍ').toUpperCase().indexOf('N') !== 0; });
+    var sh = book.getSheetByName('DOCS_PERSONAL');
+    if (!sh) return { ok: false, error: 'Falta la hoja DOCS_PERSONAL' };
+    var hdr = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
+    var filas = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, hdr.length).getValues() : [];
+    var col = function(n) { return hdr.indexOf(n); };
+    var yaFicheros = {}, vigente = {};
+    filas.forEach(function(r, i) {
+      yaFicheros[String(r[col('ID_DRIVE')])] = true;
+      if (String(r[col('ESTADO')]) !== 'REEMPLAZADO') vigente[r[col('ID_MONITOR')] + '|' + r[col('TIPO')]] = { estado: String(r[col('ESTADO')]), fila: i + 2 };
+    });
+
+    var candidatos = {};      // monitorId|tipo -> [{file}]
+    var sinCoincidir = [];
+    var carpetas = DriveApp.getFolderById(DRIVE_CONTRATOS_).getFolders();
+    while (carpetas.hasNext()) {
+      var c = carpetas.next();
+      var mejor = null, mejorS = 0;
+      trabs.forEach(function(t) {
+        var s = _simNombre_(c.getName(), [t.NOMBRE, t.APELLIDOS].join(' '));
+        if (s > mejorS) { mejorS = s; mejor = t; }
+      });
+      if (!mejor || mejorS < 0.75) { sinCoincidir.push(c.getName()); continue; }
+      (function recorre(carpeta) {
+        var fs = carpeta.getFiles();
+        while (fs.hasNext()) {
+          var f = fs.next(), mt = f.getMimeType();
+          if (!(mt === 'application/pdf' || mt.indexOf('image/') === 0)) continue;
+          var tipo = _clasificarDocLaboral_(f.getName());
+          if (!tipo) continue;
+          (candidatos[mejor.ID_MONITOR + '|' + tipo] = candidatos[mejor.ID_MONITOR + '|' + tipo] || []).push(f);
+        }
+        var ds = carpeta.getFolders(); while (ds.hasNext()) recorre(ds.next());
+      })(c);
+    }
+
+    var base = parseInt(String(nextId_(sh, 'DOCS_PERSONAL', hdr)).replace('DP-', ''), 10) || 1;
+    var hoy = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+    var nuevas = [], nuevos = [];
+    Object.keys(candidatos).forEach(function(k) {
+      var lista = candidatos[k].filter(function(f) { return !yaFicheros[f.getId()]; });
+      if (!lista.length) return;
+      var v = vigente[k];
+      if (v && (v.estado === 'SUBIDO' || v.estado === 'VALIDADO' || v.estado === 'NO_APLICA')) return;   // ya tiene uno válido
+      lista.sort(function(a, b) { return b.getDateCreated() - a.getDateCreated(); });
+      var f = lista[0], p = k.split('|');
+      if (v) sh.getRange(v.fila, col('ESTADO') + 1).setValue('REEMPLAZADO');
+      var o = { ID: 'DP-' + (base + nuevas.length < 10 ? '00' : base + nuevas.length < 100 ? '0' : '') + (base + nuevas.length), ID_MONITOR: p[0], TIPO: p[1], ARCHIVO: f.getName(), ID_DRIVE: f.getId(), URL: f.getUrl(),
+        ESTADO: 'SUBIDO', FECHA_SUBIDA: hoy, SUBIDO_POR: 'auto', VALIDADO_POR: '', FECHA_VALIDACION: '',
+        NOTAS: 'Detectado en CONTRATOS' + (lista.length > 1 ? ' (hay ' + (lista.length - 1) + ' archivo/s más del mismo tipo)' : '') };
+      nuevas.push(hdr.map(function(h) { return o[h] !== undefined ? o[h] : ''; }));
+      nuevos.push(o.ARCHIVO);
+    });
+    if (nuevas.length) sh.getRange(sh.getLastRow() + 1, 1, nuevas.length, hdr.length).setValues(nuevas);
+    return { ok: true, nuevos: nuevas.length, archivos: nuevos.slice(0, 20), sinCoincidir: sinCoincidir };
+  } catch (e) {
+    return { ok: false, error: e.toString() };
+  }
 }
 
 // body: { email, incluirZip, enlacePublico }. Solo se envía si TODOS los trabajadores están completos.
