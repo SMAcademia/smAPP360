@@ -1474,7 +1474,7 @@ function subirDocPersonal_(body) {
     // Registro del documento: el archivo ya está en Drive, así que no se pierde por un bloqueo ocupado.
     // Se reintenta la espera y, si sigue ocupado, se escribe igualmente (el ID se calcula bajo la fila libre).
     var lock = LockService.getScriptLock(), got = false;
-    for (var intento = 0; intento < 3 && !got; intento++) { try { lock.waitLock(12000); got = true; } catch (eL) { Utilities.sleep(1000); } }
+    for (var intento = 0; intento < 2 && !got; intento++) { try { lock.waitLock(6000); got = true; } catch (eL) { Utilities.sleep(500); } }   // espera corta: el archivo ya está en Drive y no queremos pasar del tiempo máximo
     try {
       var hdr = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
       // El documento anterior del mismo tipo pasa a REEMPLAZADO (el archivo se conserva en Drive)

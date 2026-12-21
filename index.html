@@ -809,7 +809,7 @@ function _normPreinsc(r) {
 }
 
 function loadAllData() {
-  return gasRequest('GET_ALL', {}, 30000).then(raw => {
+  return gasRequest('GET_ALL', {}, 45000).then(raw => {
     if (!raw.ok) throw new Error(raw.error || 'Error al cargar datos');
     normalizarDB(raw);
     _arLastTs = new Date();
@@ -818,6 +818,12 @@ function loadAllData() {
   });
 }
 
+// Recarga de datos tras guardar: si el servidor tarda, no se da por fallido lo que ya se guardó
+async function _recargarSeguro() {
+  for (let i = 0; i < 2; i++) { try { await loadAllData(); return true; } catch(_) { await new Promise(z => setTimeout(z, 1500)); } }
+  showToast('Guardado. Los datos se actualizarán en unos segundos', 'info'); setTimeout(() => { loadAllData().then(() => { try { if (currentPage === 'documentacion') documentacionSec(); } catch(_) {} }).catch(() => {}); }, 8000);
+  return false;
+}
 async function _activarInscripcionesPendientes() {
   const hoy = new Date().toISOString().slice(0,10);
   const pendientes = DB.inscripciones.filter(i =>
@@ -10606,6 +10612,7 @@ function _pfAplicarATodas() {   // copia la posición de la rúbrica de esta hoj
 
 async function _pfConfirmar() {
   const btn = document.getElementById('btn-pf-firmar'); if (btn) { btn.disabled = true; btn.textContent = 'Firmando…'; }
+  let fase = 'preparando el PDF';
   try {
     if (!_pf.marks.length) throw new Error('No hay ninguna firma colocada');
     const { PDFDocument } = window.PDFLib, pdfDoc = await PDFDocument.load(_pf.pdfBytes);
@@ -10616,22 +10623,30 @@ async function _pfConfirmar() {
     const marca = (_pf.rol === 'E' ? 'SMAPP-EMPRESA' : 'SMAPP-FIRMA') + ' fecha=' + new Date().toISOString().slice(0,10) + ' paginas=' + n + ' todas=' + (_pf.todas ? 1 : 0);
     pdfDoc.setKeywords([previo, marca].filter(Boolean));
     const b64 = _pfB64(new Uint8Array(await pdfDoc.save())), o = _pf.opts;
+    fase = 'enviando al servidor';
+    const post = async body => { const ctrl = new AbortController(), t = setTimeout(() => ctrl.abort(), 110000);
+      try { return await (await fetch(GAS_URL, { method:'POST', body: JSON.stringify(body), signal: ctrl.signal })).json(); } finally { clearTimeout(t); } };
     if (o.tipo && o.idMon) {
       const body = { action:'SUBIR_DOC_PERSONAL', monitorId: String(o.idMon), tipo: o.tipo, nombre: _pf.titulo + '.pdf', mime: 'application/pdf', b64, subidoPor: String(currentUser.id), validar: false,
         estado: (_pf.rol === 'E' && o.trabajadorFalta) ? 'POR_FIRMAR' : '', firmaEstado: '', firmaDetalle: '' };
-      let r = await (await fetch(GAS_URL, { method:'POST', body: JSON.stringify(body) })).json();
-      if (!r.ok && /simult/i.test(r.error || '')) { await new Promise(z => setTimeout(z, 4000)); r = await (await fetch(GAS_URL, { method:'POST', body: JSON.stringify(body) })).json(); }
+      let r = await post(body);
+      if (!r.ok && /simult/i.test(r.error || '')) { await new Promise(z => setTimeout(z, 4000)); r = await post(body); }
       if (!r.ok) throw new Error(r.error || 'No se pudo guardar');
-      await loadAllData(); closeModal();
+      await _recargarSeguro(); closeModal();
       showToast(_pf.rol === 'E' ? 'Firmado como empresa' + (o.trabajadorFalta ? ': el trabajador recibirá la solicitud de firma' : '') : 'Documento firmado y enviado. Queda pendiente de validación', 'success');
       _refreshBadgeDocs(); documentacionSec();
       if (typeof o.siguiente === 'function') setTimeout(o.siguiente, 400);
     } else {
-      const d = await (await fetch(GAS_URL, { method:'POST', body: JSON.stringify({ action:'GUARDAR_PDF_FIRMADO_PERSONAL', pdfB64: b64, nombre: _pf.nombre || _pf.titulo }) })).json();
+      const d = await post({ action:'GUARDAR_PDF_FIRMADO_PERSONAL', pdfB64: b64, nombre: _pf.nombre || _pf.titulo });
       if (!d.ok) throw new Error(d.error);
       closeModal(); showToast('PDF firmado guardado correctamente', 'success'); window.open(d.url, '_blank');
     }
-  } catch(e) { showToast('Error al firmar: ' + e.message, 'error'); if (btn) { btn.disabled = false; btn.textContent = '✍️ Aceptar y firmar'; } }
+  } catch(e) {
+    const msg = e.name === 'AbortError' ? 'el servidor tarda demasiado en responder. Mira en Documentación si el documento ya figura antes de volver a firmar'
+      : /failed to fetch|network|load failed/i.test(e.message || '') ? 'sin conexión con el servidor. Comprueba la red y vuelve a intentarlo'
+      : (e.message || 'error desconocido');
+    showToast('Error al firmar (' + fase + '): ' + msg, 'error'); if (btn) { btn.disabled = false; btn.textContent = '✍️ Aceptar y firmar'; }
+  }
 }
 
 function documentacionSec() {
@@ -10957,7 +10972,7 @@ async function _docsSubirArchivo(idMon, tipo, file, validar, estado) {
     subidoPor: String(currentUser.id), validar: !!validar, estado: estado || '' }) });
   const r = await res.json().catch(() => ({ ok:false, error:'Respuesta no válida del servidor' }));
   if (!r.ok) throw new Error(r.error || 'No se pudo subir');
-  await loadAllData();
+  await _recargarSeguro();
   return r;
 }
 function _docsFirmarTrab(idMon, tipo) {
@@ -11222,7 +11237,7 @@ async function _docsAnalizarFirmas(forzar, silencioso) {
     _docsIntentados.add(d.ID);
   }
   _docsAnalizando = false;
-  if (hechos) { await loadAllData(); if (!silencioso) showToast(hechos + ' documento' + (hechos===1?'':'s') + ' analizado' + (hechos===1?'':'s')); if (!_pf) documentacionSec(); }
+  if (hechos) { await _recargarSeguro(); if (!silencioso) showToast(hechos + ' documento' + (hechos===1?'':'s') + ' analizado' + (hechos===1?'':'s')); if (!_pf) documentacionSec(); }
   return hechos;
 }
 function _docsPorSolicitarFirma() {
@@ -11234,17 +11249,17 @@ async function _docsSolicitarFirmas() {
   if (!confirm('Se pedirá firma en la app a ' + nombres.join(', ') + ' (' + lista.length + ' documentos). Verán el aviso al entrar. ¿Continuar?')) return;
   let ok = 0;
   for (const d of lista) { try { await writeToSheet('DOCS_PERSONAL', { ESTADO: 'POR_FIRMAR', NOTAS: 'Firma solicitada ' + new Date().toISOString().slice(0,10) }, d.ID); ok++; } catch(e) {} }
-  await loadAllData(); showToast(ok + ' solicitudes de firma enviadas', ok === lista.length ? 'success' : 'error'); _refreshBadgeDocs(); documentacionSec();
+  await _recargarSeguro(); showToast(ok + ' solicitudes de firma enviadas', ok === lista.length ? 'success' : 'error'); _refreshBadgeDocs(); documentacionSec();
 }
 async function _docsAceptarSinFirma(idMon, tipo) {
   const d = _docVigente(idMon, tipo); if (!d) return;
   const hoy = new Date().toISOString().slice(0,10);
-  try { await writeToSheet('DOCS_PERSONAL', { FIRMA_ESTADO: 'OK_MANUAL', ESTADO: 'VALIDADO', VALIDADO_POR: String(currentUser.id), FECHA_VALIDACION: hoy }, d.ID); await loadAllData(); closeModal(); showToast('Documento aceptado: no se pedirá firma'); _refreshBadgeDocs(); documentacionSec(); }
+  try { await writeToSheet('DOCS_PERSONAL', { FIRMA_ESTADO: 'OK_MANUAL', ESTADO: 'VALIDADO', VALIDADO_POR: String(currentUser.id), FECHA_VALIDACION: hoy }, d.ID); await _recargarSeguro(); closeModal(); showToast('Documento aceptado: no se pedirá firma'); _refreshBadgeDocs(); documentacionSec(); }
   catch(e) { showToast('Error: ' + (e.message||e), 'error'); }
 }
 async function _docsPedirFirma(idMon, tipo) {
   const d = _docVigente(idMon, tipo); if (!d) return;
-  try { await writeToSheet('DOCS_PERSONAL', { ESTADO: 'POR_FIRMAR', NOTAS: 'Firma solicitada ' + new Date().toISOString().slice(0,10) }, d.ID); await loadAllData(); closeModal(); showToast('Firma solicitada al trabajador'); _refreshBadgeDocs(); documentacionSec(); }
+  try { await writeToSheet('DOCS_PERSONAL', { ESTADO: 'POR_FIRMAR', NOTAS: 'Firma solicitada ' + new Date().toISOString().slice(0,10) }, d.ID); await _recargarSeguro(); closeModal(); showToast('Firma solicitada al trabajador'); _refreshBadgeDocs(); documentacionSec(); }
   catch(e) { showToast('Error: ' + (e.message||e), 'error'); }
 }
 
@@ -11255,7 +11270,7 @@ async function _docsEscanearPersonal(silencioso) {
     const r = await (await fetch(GAS_URL, { method:'POST', body: JSON.stringify({ action:'ESCANEAR_DOCS_PERSONAL' }) })).json();
     if (!r.ok) throw new Error(r.error || 'Error al escanear');
     try { sessionStorage.setItem('sm_docs_scan', String(Date.now())); } catch(_) {}
-    if (r.nuevos) { await loadAllData(); _refreshBadgeDocs(); documentacionSec(); }
+    if (r.nuevos) { await _recargarSeguro(); _refreshBadgeDocs(); documentacionSec(); }
     if (!silencioso || r.nuevos) showToast(r.nuevos ? r.nuevos + ' documento' + (r.nuevos>1?'s':'') + ' nuevo' + (r.nuevos>1?'s':'') + ' detectado' + (r.nuevos>1?'s':'') + ' en Drive' : 'No hay documentos nuevos en Drive' + (r.sinCoincidir && r.sinCoincidir.length ? ' · carpetas sin trabajador: ' + r.sinCoincidir.join(', ') : ''), r.nuevos ? 'success' : 'info');
   } catch(e) { if (!silencioso) showToast(e.message || 'Error', 'error'); }
   if (b && !silencioso) { b.disabled = false; b.textContent = '🔄 Buscar en Drive'; }
@@ -11271,10 +11286,10 @@ async function _docsValidarTodos() {
   if (!confirm('Se validarán '+lista.length+' documentos subidos. Abre antes los que quieras comprobar (pulsa su celda en la tabla). ¿Validar todos?')) return;
   const hoy = new Date().toISOString().slice(0,10); let ok = 0;
   for (const d of lista) { try { await writeToSheet('DOCS_PERSONAL', { ESTADO:'VALIDADO', VALIDADO_POR:String(currentUser.id), FECHA_VALIDACION:hoy }, d.ID); ok++; } catch(e) {} }
-  await loadAllData(); showToast(ok+' documentos validados', ok === lista.length ? 'success' : 'error'); _refreshBadgeDocs(); documentacionSec();
+  await _recargarSeguro(); showToast(ok+' documentos validados', ok === lista.length ? 'success' : 'error'); _refreshBadgeDocs(); documentacionSec();
 }
 async function _docsExcluir(idMon, valor) {
-  try { await writeToSheet('PERSONAL', { REQUIERE_DOCS: valor }, idMon); await loadAllData(); documentacionSec(); }
+  try { await writeToSheet('PERSONAL', { REQUIERE_DOCS: valor }, idMon); await _recargarSeguro(); documentacionSec(); }
   catch(e) { showToast('Error: ' + (e.message||e), 'error'); }
 }
 function _docsAvisarWA(idMon) {
@@ -11333,7 +11348,7 @@ async function _docsDecidir(idMon, tipo, estado) {
     } else {
       await writeToSheet('DOCS_PERSONAL', { ESTADO: estado, VALIDADO_POR: String(currentUser.id), FECHA_VALIDACION: hoy, NOTAS: estado==='RECHAZADO' ? motivo.trim() : (doc.NOTAS||'') }, doc.ID);
     }
-    await loadAllData(); closeModal();
+    await _recargarSeguro(); closeModal();
     showToast(estado==='VALIDADO' ? 'Documento validado' : estado==='RECHAZADO' ? 'Documento rechazado: el trabajador verá el aviso' : 'Marcado como no aplica');
     _refreshBadgeDocs(); documentacionSec();
   } catch(e) { showToast('Error: ' + (e.message||e), 'error'); }
