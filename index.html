@@ -10610,12 +10610,37 @@ function _pfAplicarATodas() {   // copia la posición de la rúbrica de esta hoj
   _pf.marks = _pf.marks.filter(m => m.k !== 'rub'); _pf.todas = true; document.getElementById('pf-todas').checked = true; _pfGenerarRubricas(); _pfPintarMarcas();
 }
 
+// PDF protegido/cifrado (permisos del organismo emisor): pdf.js sí lo lee, pdf-lib no puede reescribirlo.
+// Se genera una copia plana (cada hoja como imagen) con el texto original invisible para poder seguir leyendo las etiquetas de firma.
+async function _pfCopiaPlana() {
+  const { PDFDocument, StandardFonts } = window.PDFLib, out = await PDFDocument.create(), font = await out.embedFont(StandardFonts.Helvetica);
+  for (let i = 1; i <= _pf.nPag; i++) {
+    const page = await _pf.pdfDoc.getPage(i), vp1 = page.getViewport({ scale: 1 }), vp = page.getViewport({ scale: 1.8 });
+    const c = document.createElement('canvas'); c.width = vp.width; c.height = vp.height;
+    await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+    const img = await out.embedJpg(Uint8Array.from(atob(c.toDataURL('image/jpeg', 0.82).split(',')[1]), ch => ch.charCodeAt(0)));
+    const pg = out.addPage([vp1.width, vp1.height]); pg.drawImage(img, { x: 0, y: 0, width: vp1.width, height: vp1.height });
+    try { (await page.getTextContent()).items.forEach(it => { if (!it.str || !it.str.trim()) return;
+      try { pg.drawText(it.str, { x: it.transform[4], y: it.transform[5], size: Math.max(4, Math.abs(it.transform[3]) || it.height || 10), font, opacity: 0 }); } catch(_) {} }); } catch(_) {}
+  }
+  out.setKeywords(['SMAPP-PLANO']);
+  return await out.save();
+}
+async function _pfCargarPdfLib() {
+  const { PDFDocument } = window.PDFLib;
+  try { return await PDFDocument.load(_pf.pdfBytes); }
+  catch(e) {
+    if (!/encrypt|password|parse/i.test(e.message || '')) throw e;
+    showToast('El PDF está protegido: se firma sobre una copia plana (mismo aspecto)', 'info');
+    return await PDFDocument.load(await _pfCopiaPlana());
+  }
+}
 async function _pfConfirmar() {
   const btn = document.getElementById('btn-pf-firmar'); if (btn) { btn.disabled = true; btn.textContent = 'Firmando…'; }
   let fase = 'preparando el PDF';
   try {
     if (!_pf.marks.length) throw new Error('No hay ninguna firma colocada');
-    const { PDFDocument } = window.PDFLib, pdfDoc = await PDFDocument.load(_pf.pdfBytes);
+    const pdfDoc = await _pfCargarPdfLib();
     const png = await pdfDoc.embedPng(Uint8Array.from(atob(_pf.sigImg.split(',')[1]), c => c.charCodeAt(0)));
     const n = pdfDoc.getPageCount();
     _pf.marks.forEach(m => { const page = pdfDoc.getPage(m.page - 1); page.drawImage(png, { x: m.x, y: m.y, width: m.w, height: m.w * _pf.aspect }); });
@@ -11159,7 +11184,7 @@ async function _firmaAnalizarPDF(bytes, regla) {
     paginas.push({ W: vp.width, H: vp.height, items, imgs });
   }
   const escaneada = p => p.imgs.some(im => im.w > p.W * 0.8 && im.h > p.H * 0.6);
-  if (paginas.filter(escaneada).length >= Math.ceil(n / 2) && req.some(k => det.partes[k].estado !== 'OK')) { det.motivo = 'PDF escaneado: no se puede comprobar la firma automáticamente'; return { estado: 'ESCANEADO', det }; }
+  if (!/SMAPP-PLANO/.test(kw) && paginas.filter(escaneada).length >= Math.ceil(n / 2) && req.some(k => det.partes[k].estado !== 'OK')) { det.motivo = 'PDF escaneado: no se puede comprobar la firma automáticamente'; return { estado: 'ESCANEADO', det }; }
   const margenIzq = /margen\s+izquierdo/i.test(textoTodo); det.margen = margenIzq;
   if (margenIzq || /(r[uú]brica|firma|firmar|visar|inicial).{0,60}(todas|cada).{0,25}(p[aá]gina|hoja)|todas las (p[aá]ginas|hojas)/i.test(textoTodo)) det.todas = true;
   if (n < 2) det.todas = false;
