@@ -19,6 +19,18 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 
 ---
 
+## 2026-12-21 · chat Code — Documentación laboral del personal
+
+**Hecho**
+- Sección «Documentación» rediseñada: checklist por trabajador (DNI, contrato, copia básica, modelo 145, información de condiciones de trabajo), subida con foto desde el móvil, validación por administración y aviso visible (banner + insignia en el menú) mientras falte algo.
+- Hojas nuevas: `DOCS_PERSONAL`; columna `PERSONAL.REQUIERE_DOCS` (vacía = según rol). Archivos en Drive `SM Academia / Documentación laboral / <trabajador>` **sin enlace público**.
+- GAS: `SUBIR_DOC_PERSONAL` y `ENVIAR_DOCS_LABORALES_ASESORIA` (carpeta + índice + email; rechaza el envío si falta algo o está sin validar). Requiere redeploy.
+
+**Pendiente**
+- Redesplegar GAS. Probar la subida desde un móvil y el envío de prueba a una cuenta propia antes de usar el de la asesoría.
+
+---
+
 ## 2026-12-18 · chat Code — Documentación de gastos para la asesoría y bonos compartidos
 
 **Hecho**

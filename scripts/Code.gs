@@ -113,6 +113,10 @@ function doPost(e) {
       result = getOldDBFacturas_();
     } else if (action === 'IMPORTAR_FACTURAS_HISTORICAS') {
       result = importarFacturasHistoricas_(body.filas || []);
+    } else if (action === 'SUBIR_DOC_PERSONAL') {
+      result = subirDocPersonal_(body);
+    } else if (action === 'ENVIAR_DOCS_LABORALES_ASESORIA') {
+      result = enviarDocsLaboralesAsesoria_(body);
     } else if (action === 'ESCANEAR_DOCS_GASTO') {
       result = escanearDocsGasto_();
     } else if (action === 'LEER_DOC_GASTO') {
@@ -219,6 +223,7 @@ function getAllData() {
     reservas:                sheetToJSON(book, 'RESERVAS'),
     abonados:                sheetToJSON(book, 'ABONADOS'),
     docsGasto:               sheetToJSON(book, 'DOCS_GASTO'),
+    docsPersonal:            sheetToJSON(book, 'DOCS_PERSONAL'),
   };
 }
 
@@ -643,6 +648,7 @@ function nextId_(sheet, sheetName, headers) {
     'PAGADORES_EXTERNOS':     'PE-',
     'FIRMAS_PROTOCOLO':       'FIRMA-',
     'DOCS_GASTO':             'DG-',
+    'DOCS_PERSONAL':          'DP-',
   };
 
   var prefix  = PREFIX_MAP[sheetName];
@@ -1407,6 +1413,176 @@ function importarFacturasHistoricas_(filas) {
   }
 }
 
+
+
+// ===========================================================================
+//  DOCUMENTACIÓN LABORAL DEL PERSONAL (DNI, contrato, copia básica, modelo 145, transparencia)
+//  Se guarda en Drive (SM Academia / Documentación laboral / <trabajador>) SIN enlace público
+//  (son datos personales): solo los ve quien tiene acceso a la cuenta de Drive de la empresa.
+// ===========================================================================
+var DOCS_LABORALES_ = {
+  DNI:          'DNI',
+  CONTRATO:     'Contrato laboral',
+  COPIA_BASICA: 'Copia básica',
+  MODELO_145:   'Modelo 145',
+  TRANSPARENCIA:'Información condiciones trabajo'
+};
+
+function _nombreTrab_(p) {
+  return [String(p.APELLIDOS || '').trim(), String(p.NOMBRE || '').trim()].filter(Boolean).join(', ') || ('ID ' + p.ID_MONITOR);
+}
+function _carpetaLaboral_(trab) {
+  var raiz = _goc_(DriveApp.getRootFolder(), 'SM Academia');
+  var docs = _goc_(raiz, 'Documentación laboral');
+  return _goc_(docs, _nombreTrab_(trab) + ' (' + trab.ID_MONITOR + ')');
+}
+
+// body: { monitorId, tipo, nombre, mime, b64, subidoPor, validar }
+function subirDocPersonal_(body) {
+  try {
+    var tipo = String(body.tipo || '');
+    if (!DOCS_LABORALES_[tipo]) return { ok: false, error: 'Tipo de documento no válido' };
+    var monitorId = String(body.monitorId || '');
+    var b64 = body.b64;
+    if (!monitorId || !b64) return { ok: false, error: 'Faltan datos del documento' };
+    var mime = String(body.mime || '');
+    var permitidos = { 'application/pdf': '.pdf', 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' };
+    if (!permitidos[mime]) return { ok: false, error: 'Formato no admitido (usa PDF, JPG o PNG)' };
+
+    var book = ss_();
+    var trab = sheetToJSON(book, 'PERSONAL').filter(function(x) { return String(x.ID_MONITOR) === monitorId; })[0];
+    if (!trab) return { ok: false, error: 'Trabajador no encontrado' };
+
+    var bytes = Utilities.base64Decode(b64);
+    if (bytes.length > 12 * 1024 * 1024) return { ok: false, error: 'El archivo pesa más de 12 MB' };
+    var hoy = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+    var nombre = DOCS_LABORALES_[tipo] + ' - ' + _nombreTrab_(trab) + ' - ' + hoy + permitidos[mime];
+    var archivo = _carpetaLaboral_(trab).createFile(Utilities.newBlob(bytes, mime, nombre));
+
+    // El documento anterior del mismo tipo pasa a REEMPLAZADO (el archivo se conserva en Drive)
+    var sh = book.getSheetByName('DOCS_PERSONAL');
+    if (!sh) return { ok: false, error: 'Falta la hoja DOCS_PERSONAL' };
+    var hdr = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
+    if (sh.getLastRow() > 1) {
+      var vals = sh.getRange(2, 1, sh.getLastRow() - 1, hdr.length).getValues();
+      var iMon = hdr.indexOf('ID_MONITOR'), iTipo = hdr.indexOf('TIPO'), iEst = hdr.indexOf('ESTADO');
+      for (var r = 0; r < vals.length; r++) {
+        if (String(vals[r][iMon]) === monitorId && String(vals[r][iTipo]) === tipo && String(vals[r][iEst]) !== 'REEMPLAZADO') {
+          sh.getRange(r + 2, iEst + 1).setValue('REEMPLAZADO');
+        }
+      }
+    }
+    var validar = body.validar === true;
+    var res = appendRow('DOCS_PERSONAL', {
+      ID_MONITOR: monitorId, TIPO: tipo, ARCHIVO: nombre, ID_DRIVE: archivo.getId(), URL: archivo.getUrl(),
+      ESTADO: validar ? 'VALIDADO' : 'SUBIDO', FECHA_SUBIDA: hoy, SUBIDO_POR: String(body.subidoPor || monitorId),
+      VALIDADO_POR: validar ? String(body.subidoPor || '') : '', FECHA_VALIDACION: validar ? hoy : '', NOTAS: ''
+    });
+    if (!res || !res.ok) return { ok: false, error: (res && res.error) || 'No se pudo registrar el documento' };
+    return { ok: true, id: res && res.id, url: archivo.getUrl(), fileId: archivo.getId(), estado: validar ? 'VALIDADO' : 'SUBIDO' };
+  } catch (e) {
+    return { ok: false, error: e.toString() };
+  }
+}
+
+function _requiereDocs_(p) {
+  var r = String(p.REQUIERE_DOCS || '').toUpperCase();
+  if (r.indexOf('S') === 0) return true;
+  if (r.indexOf('N') === 0) return false;
+  return ['MONITOR', 'ENTRENADOR', 'COORDINADOR'].indexOf(String(p.ROL || '').toUpperCase()) >= 0;
+}
+
+// body: { email, incluirZip, enlacePublico }. Solo se envía si TODOS los trabajadores están completos.
+function enviarDocsLaboralesAsesoria_(body) {
+  try {
+    var book = ss_();
+    var trabs = sheetToJSON(book, 'PERSONAL').filter(function(p) {
+      var act = String(p.ACTIVO || 'SÍ').toUpperCase();
+      return _requiereDocs_(p) && act.indexOf('N') !== 0;
+    });
+    if (!trabs.length) return { ok: false, error: 'No hay trabajadores a los que se les exija documentación' };
+    var vigentes = sheetToJSON(book, 'DOCS_PERSONAL').filter(function(d) { return String(d.ESTADO) !== 'REEMPLAZADO'; });
+
+    var faltan = [];
+    var elegidos = {};   // monitorId -> tipo -> fila
+    trabs.forEach(function(t) {
+      Object.keys(DOCS_LABORALES_).forEach(function(tipo) {
+        var d = vigentes.filter(function(x) { return String(x.ID_MONITOR) === String(t.ID_MONITOR) && String(x.TIPO) === tipo; }).pop();
+        var ok = d && (String(d.ESTADO) === 'VALIDADO' || String(d.ESTADO) === 'NO_APLICA');
+        if (!ok) faltan.push(_nombreTrab_(t) + ': ' + DOCS_LABORALES_[tipo] + (d ? ' (sin validar)' : ' (falta)'));
+        else { (elegidos[t.ID_MONITOR] = elegidos[t.ID_MONITOR] || {})[tipo] = d; }
+      });
+    });
+    if (faltan.length) return { ok: false, error: 'Todavía no está toda la documentación completa y validada', faltan: faltan };
+
+    var tz  = Session.getScriptTimeZone();
+    var hoy = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
+    var raiz  = _goc_(DriveApp.getRootFolder(), 'SM Academia');
+    var dest  = _goc_(_goc_(_goc_(raiz, 'Envíos asesoría'), 'Documentación laboral'), hoy);
+    var fi = dest.getFiles();   while (fi.hasNext()) fi.next().setTrashed(true);
+    var di = dest.getFolders(); while (di.hasNext()) di.next().setTrashed(true);
+
+    var blobs = [], lineas = [['Trabajador', 'DNI', 'Documento', 'Estado', 'Archivo'].map(_csvEsc_).join(';')];
+    var nCopias = 0, errores = [];
+    trabs.forEach(function(t) {
+      var carpeta = _goc_(dest, _nombreTrab_(t));
+      Object.keys(DOCS_LABORALES_).forEach(function(tipo) {
+        var d = elegidos[t.ID_MONITOR][tipo];
+        if (String(d.ESTADO) === 'NO_APLICA') { lineas.push([_nombreTrab_(t), t.DNI, DOCS_LABORALES_[tipo], 'NO APLICA', d.NOTAS].map(_csvEsc_).join(';')); return; }
+        try {
+          var f = DriveApp.getFileById(d.ID_DRIVE);
+          var copia = f.makeCopy(d.ARCHIVO, carpeta);
+          nCopias++;
+          if (body.incluirZip) blobs.push(f.getBlob().setName(_nombreTrab_(t) + '/' + d.ARCHIVO));
+          lineas.push([_nombreTrab_(t), t.DNI, DOCS_LABORALES_[tipo], d.ESTADO, d.ARCHIVO].map(_csvEsc_).join(';'));
+        } catch (e) { errores.push(_nombreTrab_(t) + ' · ' + DOCS_LABORALES_[tipo] + ': ' + e.message); }
+      });
+    });
+    // Protocolos firmados (PDF generado al firmar), si existen
+    var nProt = 0;
+    var firmas = sheetToJSON(book, 'FIRMAS_PROTOCOLO');
+    firmas.forEach(function(f) {
+      if (!f.PDF_ID) return;
+      var t = trabs.filter(function(x) { return String(x.ID_MONITOR) === String(f.ID_MONITOR); })[0];
+      if (!t) return;
+      try {
+        var sub = _goc_(_goc_(dest, _nombreTrab_(t)), 'Protocolos firmados');
+        DriveApp.getFileById(f.PDF_ID).makeCopy((f.TITULO_DOC || f.DOC_ID) + '.pdf', sub);
+        nProt++;
+      } catch (e) { errores.push('Protocolo ' + (f.TITULO_DOC || f.DOC_ID) + ': ' + e.message); }
+    });
+    dest.createFile('indice_documentacion_laboral_' + hoy + '.csv', '\ufeff' + lineas.join('\r\n'), 'text/csv');
+
+    var zipUrl = '';
+    if (body.incluirZip && blobs.length) {
+      try { zipUrl = dest.createFile(Utilities.zip(blobs, 'Documentacion-laboral-' + hoy + '.zip')).getUrl(); }
+      catch (e) { errores.push('ZIP no generado (demasiado grande): ' + e.message); }
+    }
+
+    var res = { ok: true, url: dest.getUrl(), zipUrl: zipUrl, trabajadores: trabs.length, documentos: nCopias, protocolos: nProt, errores: errores, compartido: false };
+    var email = String(body.email || EMAIL_EMPRESA.asesoria).trim();
+    try { dest.addViewer(email); res.compartido = 'persona'; }
+    catch (e) {
+      if (!body.enlacePublico) return { ok: false, necesitaEnlacePublico: true, url: dest.getUrl(),
+        error: 'No se pudo compartir con ' + email + ' (puede que no sea una cuenta de Google). ¿Compartir con cualquiera que tenga el enlace? Son datos personales (DNI, contratos).' };
+      dest.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+      res.compartido = 'enlace';
+    }
+    MailApp.sendEmail({
+      to: email, replyTo: EMAIL_EMPRESA.direccion, name: 'SM Academia',
+      subject: 'SM Academia — Documentación laboral del personal (' + hoy + ')',
+      body: 'Hola,\n\nOs enviamos la documentación laboral completa del personal de SM Academia para su presentación y custodia:\n\n' + dest.getUrl()
+        + (zipUrl ? '\n\nTambién hay un ZIP con todo: ' + zipUrl : '') + '\n\n'
+        + '• Trabajadores: ' + trabs.length + '\n• Documentos: ' + nCopias + ' (DNI, contrato, copia básica, modelo 145 e información de condiciones de trabajo)\n'
+        + (nProt ? '• Protocolos firmados: ' + nProt + '\n' : '')
+        + '\nContiene datos personales: ruego tratarlo con la confidencialidad debida.\n\nUn saludo,\nSM Academia'
+    });
+    res.enviado = email;
+    return res;
+  } catch (e) {
+    return { ok: false, error: e.toString() };
+  }
+}
 
 // ===========================================================================
 //  DOCUMENTACIÓN DE GASTOS PARA LA ASESORÍA

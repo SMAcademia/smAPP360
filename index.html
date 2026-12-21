@@ -396,7 +396,7 @@ tr:hover td{background:#f8f8f8}
           <span class="nav-icon">💶</span><span>Nóminas</span>
         </div>
         <div class="nav-item" onclick="navigate('documentacion')" data-page="documentacion">
-          <span class="nav-icon">📋</span><span>Documentación</span>
+          <span class="nav-icon">📋</span><span>Documentación</span><span id="badge-documentacion" style="display:none;margin-left:auto;background:var(--red);color:#fff;border-radius:10px;font-size:10px;font-weight:700;padding:1px 7px"></span>
         </div>
       </div>
 
@@ -552,6 +552,7 @@ function _arRerender() {
   if (fn) try { fn(); } catch(_) {}
   _refreshBadgeSolicitudes();
   _refreshBadgeReservas();
+  try { _refreshBadgeDocs(); } catch(_) {}
 }
 
 function _arUpdateChip() {
@@ -855,6 +856,7 @@ function normalizarDB(raw) {
   DB.facturas             = raw.facturas             || [];
   DB.gastos               = raw.gastos               || [];
   DB.docsGasto            = raw.docsGasto            || [];
+  DB.docsPersonal         = raw.docsPersonal         || [];
   DB.movimientosBancarios = raw.movimientosBancarios || [];
   DB.personal             = raw.personal             || [];
   DB.serviciosReservas    = raw.serviciosReservas    || [];
@@ -1198,6 +1200,7 @@ function applyRoleVisibility() {
   if (navSol) navSol.style.display = adminLike ? '' : 'none';
   _refreshBadgeSolicitudes();
   _refreshBadgeReservas();
+  try { _refreshBadgeDocs(); } catch(_) {}
 
   // Para AMPA: ocultar toda la gestión de nav-general y el pase de lista
   if (ampaRole) {
@@ -1344,7 +1347,11 @@ function navigate(page) {
   }
 }
 
-function render(html) { document.getElementById('page-content').innerHTML = html; }
+function render(html) {
+  let aviso = '';
+  try { if (currentPage !== 'documentacion') aviso = _avisoDocsPersonalHtml(); } catch(_) {}
+  document.getElementById('page-content').innerHTML = aviso + html;
+}
 
 // ══════════════════════════════════════════════════════════════════════════
 //  UI UTILIDADES
@@ -10649,7 +10656,7 @@ function documentacionSec() {
     : '<p style="color:var(--text3);margin:0">Sin documentos asignados. Contacta con el coordinador.</p>';
 
   // Vista admin: tabla de trabajadores con docs y estado de firmas
-  let adminDocsHtml = '';
+  let adminDocsHtml = '', adminFirmasHtml = '', adminOtrosHtml = '';
   if (isAdmin()) {
     const trabajadores = DB.personal.filter(p => { const r = String(p.ROL||'').toUpperCase(); return r !== 'FAMILIA' && r !== 'AMPA' && !r.startsWith('AMPA_'); });
 
@@ -10694,26 +10701,23 @@ function documentacionSec() {
     }).join('') || `<tr><td colspan="4"><div class="empty"><p>Sin trabajadores</p></div></td></tr>`;
 
     const totalFirmados = misFirmas.filter(f => f.PDF_ID).length;
-    adminDocsHtml = `
+    adminFirmasHtml = `
       <div class="card" style="padding:14px 20px;margin-bottom:16px">
         <div style="display:flex;align-items:center;gap:12px;margin-bottom:8px;flex-wrap:wrap">
           <div class="card-title" style="margin:0">Estado de firmas</div>
-          <button class="btn btn-sm" onclick="enviarDocsAsesoria()"
-            style="background:#2e7d32;color:#fff;border:none;margin-left:auto"
-            ${totalFirmados ? '' : 'disabled'}>
-            ✉ Enviar documentación a asesoría${totalFirmados ? ' (' + totalFirmados + ' docs)' : ''}
-          </button>
+          <span style="font-size:12px;color:var(--text3);margin-left:auto">${totalFirmados} PDF firmados · se incluyen en el envío a la asesoría</span>
         </div>
-        <p style="font-size:12px;color:var(--text3);margin:0 0 12px">Protocolos obligatorios firmados digitalmente. El botón envía todos los PDFs generados a <strong>info@vgasesoria.es</strong>.</p>
+        <p style="font-size:12px;color:var(--text3);margin:0 0 12px">Protocolos obligatorios firmados digitalmente por el equipo.</p>
         <div class="table-wrap">
           <table>
             <thead><tr><th>Trabajador/a</th><th>Rol</th>${thProts}<th>PDF</th></tr></thead>
             <tbody>${filasFirmas}</tbody>
           </table>
         </div>
-      </div>
+      </div>`;
+    adminOtrosHtml = `
       <div class="card" style="padding:14px 20px">
-        <div class="card-title">Documentos por trabajador/a</div>
+        <div class="card-title">Otros documentos por trabajador/a</div>
         <p style="font-size:12px;color:var(--text3);margin:0 0 12px">Para añadir o editar documentos, pulsa "Editar docs" y rellena el campo <em>Documentos Drive</em> con el formato <code>Título|URL;;Título2|URL2</code>.</p>
         <div class="table-wrap">
           <table>
@@ -10740,19 +10744,311 @@ function documentacionSec() {
       <div id="cnds-msg" style="margin-top:10px;font-size:13px"></div>
     </div>` : '';
 
-  render(`
-    ${isAmpa() ? '' : `<div class="card" style="padding:20px 24px;margin-bottom:16px">
+  const protCardsHtml = isAmpa() ? '' : `<div class="card" style="padding:20px 24px;margin-bottom:16px">
       <div class="card-title" style="margin-bottom:16px">Protocolos de empresa</div>
       <div style="display:flex;flex-direction:column;gap:12px">${protCards}</div>
-    </div>`}
-    <div class="card" style="padding:20px 24px;margin-bottom:16px">
+    </div>`;
+  const misDocsCard = `<div class="card" style="padding:20px 24px;margin-bottom:16px">
       <div class="card-title" style="margin-bottom:4px">Mis documentos</div>
       <p style="font-size:12px;color:var(--text3);margin:0 0 12px">Contratos, documentos informativos y otros documentos personales de tu relación laboral.</p>
       <div>${misDocsHtml}</div>
+    </div>`;
+  if (isAdmin()) {
+    const tab = _docTab || 'personal';
+    const nPend = _docsPendientesValidar();
+    const tabBtn = (k, t) => `<button class="btn ${tab===k?'btn-primary':'btn-secondary'}" onclick="_docSetTab('${k}')">${t}</button>`;
+    const cuerpo = tab === 'personal' ? _docsMatrizAdminHtml()
+                 : tab === 'protocolos' ? protCardsHtml + adminFirmasHtml
+                 : misDocsCard + adminOtrosHtml;
+    render(`${_docsChecklistTrabHtml()}
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px">
+        ${tabBtn('personal','👥 Documentación del personal' + (nPend ? ' ('+nPend+' por validar)' : ''))}
+        ${tabBtn('protocolos','✍ Protocolos')}
+        ${tabBtn('otros','📁 Otros documentos')}
+      </div>
+      ${cuerpo}`);
+  } else {
+    render(`${_docsChecklistTrabHtml()}${protCardsHtml}${misDocsCard}${cndsHtml}`);
+  }
+}
+
+// ═════════════════════════════════════════════════════════════════�
+//  DOCUMENTACIÓN LABORAL DEL PERSONAL (DNI, contrato, copia básica, modelo 145, transparencia)
+//  Se sube a Drive (sin enlace público), el trabajador ve avisos mientras falte algo y la entrega a la
+//  asesoría solo se habilita cuando TODO el personal tiene su documentación completa y validada.
+// ═════════════════════════════════════════════════════════════════�
+let _docTab = 'personal';
+function _docSetTab(t) { _docTab = t; documentacionSec(); }
+
+const _DOCS_LAB = [
+  { tipo:'DNI',           icono:'🪪', titulo:'DNI / NIE',                         desc:'Foto o PDF por las dos caras, en vigor.' },
+  { tipo:'CONTRATO',      icono:'📝', titulo:'Contrato laboral',                  desc:'Contrato firmado por las dos partes.' },
+  { tipo:'COPIA_BASICA',  icono:'📑', titulo:'Copia básica del contrato',         desc:'Copia básica sellada (SEPE / Contrat@).' },
+  { tipo:'MODELO_145',    icono:'🧾', titulo:'Modelo 145',                        desc:'Comunicación de datos al pagador (IRPF), firmado y fechado.' },
+  { tipo:'TRANSPARENCIA', icono:'📋', titulo:'Información de condiciones de trabajo', desc:'Documento de transparencia sobre tus condiciones de trabajo, firmado.' },
+];
+const _DOCS_ASESORIA_EMAIL = 'info@vgasesoria.es';
+
+function _docsRequiere(p) {
+  const r = String(p?.REQUIERE_DOCS||'').toUpperCase();
+  if (r.startsWith('S')) return true;
+  if (r.startsWith('N')) return false;
+  return ['MONITOR','ENTRENADOR','COORDINADOR'].includes(String(p?.ROL||'').toUpperCase());
+}
+function _docsTrabajadores() {
+  return (DB.personal||[]).filter(p => _docsRequiere(p) && !String(p.ACTIVO||'SÍ').toUpperCase().startsWith('N'));
+}
+function _docVigente(idMon, tipo) {
+  const l = (DB.docsPersonal||[]).filter(d => String(d.ID_MONITOR) === String(idMon) && d.TIPO === tipo && d.ESTADO !== 'REEMPLAZADO');
+  return l.length ? l[l.length-1] : null;
+}
+// Estado de un documento: FALTA | SUBIDO | VALIDADO | RECHAZADO | NO_APLICA
+function _docEstado(idMon, tipo) { const d = _docVigente(idMon, tipo); return d ? d.ESTADO : 'FALTA'; }
+function _docsEstadoTrab(idMon) {
+  const items = _DOCS_LAB.map(def => ({ def, doc: _docVigente(idMon, def.tipo), estado: _docEstado(idMon, def.tipo) }));
+  return {
+    items,
+    completos:  items.filter(i => i.estado === 'VALIDADO' || i.estado === 'NO_APLICA').length,
+    faltan:     items.filter(i => i.estado === 'FALTA' || i.estado === 'RECHAZADO'),
+    porValidar: items.filter(i => i.estado === 'SUBIDO'),
+  };
+}
+function _docsPendientesValidar() {
+  return _docsTrabajadores().reduce((n, t) => n + _docsEstadoTrab(t.ID_MONITOR).porValidar.length, 0);
+}
+function _miRegistroDocs() {
+  if (!currentUser || isFamilia() || isAmpa()) return null;
+  const p = (DB.personal||[]).find(x => String(x.ID_MONITOR) === String(currentUser.id));
+  return p && _docsRequiere(p) ? p : null;
+}
+// Aviso visible en toda la app mientras al trabajador le falte documentación
+function _avisoDocsPersonalHtml() {
+  const p = _miRegistroDocs(); if (!p) return '';
+  const e = _docsEstadoTrab(p.ID_MONITOR);
+  if (!e.faltan.length) return '';
+  return `<div style="background:var(--amber-l,#fff7e0);border:1px solid #f1c75b;border-radius:8px;padding:12px 16px;margin-bottom:14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+    <span style="font-size:22px">📋</span>
+    <div style="flex:1;min-width:200px;font-size:13px;line-height:1.5"><strong>Tienes documentación pendiente de entregar (${e.faltan.length} de ${_DOCS_LAB.length}).</strong><br>
+      <span style="color:var(--text2)">${e.faltan.map(i => esc(i.def.titulo)).join(' · ')}</span></div>
+    <button class="btn btn-sm btn-primary" onclick="navigate('documentacion')">Subir ahora</button></div>`;
+}
+function _refreshBadgeDocs() {
+  const el = document.getElementById('badge-documentacion'); if (!el) return;
+  let n = 0;
+  if (isAdmin()) n = _docsPendientesValidar();
+  else { const p = _miRegistroDocs(); if (p) n = _docsEstadoTrab(p.ID_MONITOR).faltan.length; }
+  el.textContent = n; el.style.display = n > 0 ? '' : 'none';
+}
+
+const _DOC_CHIP = {
+  FALTA:      ['badge-red',   'Falta'],
+  SUBIDO:     ['badge-amber', 'En revisión'],
+  VALIDADO:   ['badge-green', '✓ Validado'],
+  RECHAZADO:  ['badge-red',   'Rechazado'],
+  NO_APLICA:  ['badge-gray',  'No aplica'],
+};
+
+// ── Vista del trabajador ─────────────────────────────────────────────────
+function _docsChecklistTrabHtml() {
+  const p = _miRegistroDocs(); if (!p) return '';
+  const id = String(p.ID_MONITOR);
+  const e = _docsEstadoTrab(id);
+  const pct = Math.round(e.completos / _DOCS_LAB.length * 100);
+  const filas = e.items.map(({def, doc, estado}) => {
+    const [bc, bt] = _DOC_CHIP[estado] || _DOC_CHIP.FALTA;
+    const subir = estado === 'VALIDADO' || estado === 'NO_APLICA' ? '' : `
+      <label class="btn btn-sm ${estado==='FALTA'||estado==='RECHAZADO'?'btn-primary':'btn-secondary'}" style="cursor:pointer;margin:0">
+        ${estado==='SUBIDO'?'Cambiar archivo':'📷 Subir foto o PDF'}
+        <input type="file" accept="image/*,application/pdf" style="display:none" onchange="_docsSubirTrab('${id}','${def.tipo}',this)">
+      </label>`;
+    return `<div style="display:flex;gap:12px;align-items:flex-start;padding:12px 0;border-bottom:1px solid var(--border)">
+      <div style="font-size:26px;line-height:1">${def.icono}</div>
+      <div style="flex:1;min-width:0">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><strong style="font-size:14px">${esc(def.titulo)}</strong><span class="badge ${bc}" style="font-size:11px">${bt}</span></div>
+        <div style="font-size:12px;color:var(--text3);margin-top:2px">${esc(def.desc)}</div>
+        ${estado==='RECHAZADO' && doc?.NOTAS ? `<div style="font-size:12px;color:var(--red);margin-top:4px">Motivo: ${esc(doc.NOTAS)}</div>` : ''}
+        ${doc && estado!=='FALTA' && estado!=='NO_APLICA' ? `<div style="font-size:11px;color:var(--text3);margin-top:2px">Subido el ${esc(fmtFecha(doc.FECHA_SUBIDA))}</div>` : ''}
+      </div>
+      <div style="flex-shrink:0">${subir}</div>
+    </div>`;
+  }).join('');
+  return `<div class="card" style="padding:20px 24px;margin-bottom:16px">
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:6px">
+      <div class="card-title" style="margin:0">Mi documentación laboral</div>
+      <span style="margin-left:auto;font-size:13px;font-weight:600;color:${e.faltan.length?'var(--amber)':'var(--green)'}">${e.faltan.length ? e.completos+' de '+_DOCS_LAB.length+' entregados y validados' : '✓ Todo al día'}</span>
     </div>
-    ${cndsHtml}
-    ${adminDocsHtml}
-  `);
+    <div style="height:6px;background:var(--border);border-radius:3px;overflow:hidden;margin-bottom:4px"><div style="width:${pct}%;height:100%;background:${e.faltan.length?'#f59e0b':'#22c55e'}"></div></div>
+    <p style="font-size:12px;color:var(--text3);margin:6px 0 0">Se guardan de forma privada en la carpeta de la empresa. Puedes hacer la foto con el móvil.</p>
+    ${filas}
+  </div>`;
+}
+
+// Reduce las fotos del móvil (máx. 1800 px, JPEG) para que la subida sea rápida
+function _docsArchivoB64(file) {
+  return new Promise((resolve, reject) => {
+    if (file.type === 'application/pdf') {
+      if (file.size > 9*1024*1024) return reject(new Error('El PDF pesa más de 9 MB'));
+      const r = new FileReader();
+      r.onload = () => resolve({ b64: String(r.result).split(',')[1], mime: 'application/pdf' });
+      r.onerror = () => reject(new Error('No se pudo leer el archivo'));
+      return r.readAsDataURL(file);
+    }
+    if (!/^image\//.test(file.type)) return reject(new Error('Usa una foto (JPG/PNG) o un PDF'));
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      const k = Math.min(1, 1800 / Math.max(img.width, img.height));
+      const c = document.createElement('canvas'); c.width = Math.round(img.width*k); c.height = Math.round(img.height*k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      resolve({ b64: c.toDataURL('image/jpeg', 0.85).split(',')[1], mime: 'image/jpeg' });
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('No se pudo abrir la imagen (si es HEIC, haz una captura o usa PDF)')); };
+    img.src = url;
+  });
+}
+async function _docsSubirArchivo(idMon, tipo, file, validar) {
+  const { b64, mime } = await _docsArchivoB64(file);
+  const res = await fetch(GAS_URL, { method: 'POST', body: JSON.stringify({ action: 'SUBIR_DOC_PERSONAL', monitorId: String(idMon), tipo, nombre: file.name, mime, b64,
+    subidoPor: String(currentUser.id), validar: !!validar }) });
+  const r = await res.json().catch(() => ({ ok:false, error:'Respuesta no válida del servidor' }));
+  if (!r.ok) throw new Error(r.error || 'No se pudo subir');
+  await loadAllData();
+  return r;
+}
+async function _docsSubirTrab(idMon, tipo, input) {
+  const file = input.files && input.files[0]; if (!file) return;
+  const lbl = input.parentElement; const txt = lbl.firstChild; const prev = txt.textContent;
+  txt.textContent = '⏳ Subiendo…'; lbl.style.pointerEvents = 'none';
+  try { await _docsSubirArchivo(idMon, tipo, file, false); showToast('Documento enviado. Queda pendiente de validación'); _refreshBadgeDocs(); documentacionSec(); }
+  catch(e) { showToast(e.message || 'Error al subir', 'error'); txt.textContent = prev; lbl.style.pointerEvents = ''; input.value = ''; }
+}
+
+// ── Vista de administración ──────────────────────────────────────────────
+function _docsMatrizAdminHtml() {
+  const trabs = _docsTrabajadores();
+  const estados = trabs.map(t => ({ t, e: _docsEstadoTrab(t.ID_MONITOR) }));
+  const completos = estados.filter(x => x.e.completos === _DOCS_LAB.length).length;
+  const faltanTotal = estados.reduce((n, x) => n + (_DOCS_LAB.length - x.e.completos), 0);
+  const todoOk = trabs.length > 0 && faltanTotal === 0;
+  const celda = (t, def) => {
+    const est = _docEstado(t.ID_MONITOR, def.tipo);
+    const ico = { FALTA:'✗', SUBIDO:'⏳', VALIDADO:'✓', RECHAZADO:'⚠', NO_APLICA:'—' }[est];
+    const col = { FALTA:'var(--red)', SUBIDO:'var(--amber)', VALIDADO:'var(--green)', RECHAZADO:'var(--red)', NO_APLICA:'var(--text3)' }[est];
+    return `<td style="text-align:center"><button class="btn btn-sm btn-secondary" style="min-width:38px;font-weight:700;color:${col}" title="${esc(def.titulo)}: ${est}" onclick="modalDocPersonal('${esc(String(t.ID_MONITOR))}','${def.tipo}')">${ico}</button></td>`;
+  };
+  const filas = estados.map(({t, e}) => `<tr>
+      <td><strong>${esc(t.NOMBRE)} ${esc(t.APELLIDOS||'')}</strong><div style="font-size:11px;color:var(--text3)">${esc(t.ROL||'')}</div></td>
+      ${_DOCS_LAB.map(def => celda(t, def)).join('')}
+      <td style="font-size:12px;white-space:nowrap">${e.completos}/${_DOCS_LAB.length}</td>
+      <td style="white-space:nowrap">${e.faltan.length ? `<button class="btn btn-sm" style="background:#25D366;color:#fff" onclick="_docsAvisarWA('${esc(String(t.ID_MONITOR))}')">📲 Avisar</button>` : ''}
+        <button class="btn btn-sm btn-secondary" title="No exigirle documentación a esta persona" onclick="_docsExcluir('${esc(String(t.ID_MONITOR))}','NO')">Quitar</button></td></tr>`).join('')
+    || `<tr><td colspan="${_DOCS_LAB.length+3}"><div class="empty"><p>No hay trabajadores a los que se exija documentación</p></div></td></tr>`;
+  const otros = (DB.personal||[]).filter(p => !_docsRequiere(p) && !isFamiliaRol(p) && !String(p.ROL||'').toUpperCase().startsWith('AMPA'));
+  const faltanLista = estados.filter(x => x.e.completos < _DOCS_LAB.length)
+    .map(x => `${x.t.NOMBRE} ${x.t.APELLIDOS||''}: ${_DOCS_LAB.length - x.e.completos} pendientes`).slice(0,6);
+  return `<div class="card" style="padding:16px 20px;margin-bottom:16px">
+      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+        <div><div class="card-title" style="margin:0">Entrega a la asesoría</div>
+          <div style="font-size:12px;color:var(--text3);margin-top:2px">${completos} de ${trabs.length} trabajadores con la documentación completa y validada</div></div>
+        <button class="btn btn-primary" style="margin-left:auto" ${todoOk?'':'disabled'} onclick="modalEnviarDocsLaborales()">✉ Enviar a la asesoría</button>
+      </div>
+      ${todoOk ? '<div style="font-size:12px;color:var(--green);margin-top:8px">✓ Todo completo: ya se puede enviar.</div>'
+               : `<div style="font-size:12px;color:var(--amber);margin-top:8px">Se habilitará cuando todos estén completos y validados. Faltan ${faltanTotal} documentos${faltanLista.length ? ' · ' + esc(faltanLista.join(' · ')) : ''}.</div>`}
+    </div>
+    <div class="card" style="padding:0;margin-bottom:16px">
+      <div style="padding:12px 20px 4px"><div class="card-title">Documentación por trabajador/a</div>
+        <div style="font-size:11px;color:var(--text3);margin:2px 0 8px">${_DOCS_LAB.map(d => d.icono+' '+d.titulo).join(' · ')}<br>✓ validado · ⏳ subido por el trabajador, pendiente de validar · ✗ falta · ⚠ rechazado · — no aplica. Pulsa una celda para ver, subir, validar o rechazar.</div></div>
+      <div style="overflow-x:auto"><table class="tbl">
+        <thead><tr><th>Trabajador/a</th>${_DOCS_LAB.map(d => `<th style="text-align:center" title="${esc(d.titulo)}">${d.icono}</th>`).join('')}<th>Total</th><th></th></tr></thead>
+        <tbody>${filas}</tbody></table></div>
+    </div>
+    ${otros.length ? `<details style="margin-bottom:16px"><summary style="cursor:pointer;font-size:12px;color:var(--text3)">Personas a las que no se exige documentación (${otros.length})</summary>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">${otros.map(p => `<button class="btn btn-sm btn-secondary" onclick="_docsExcluir('${esc(String(p.ID_MONITOR))}','SÍ')">+ ${esc(p.NOMBRE)} ${esc(p.APELLIDOS||'')} (${esc(p.ROL||'')})</button>`).join('')}</div></details>` : ''}`;
+}
+function isFamiliaRol(p) { return String(p.ROL||'').toUpperCase() === 'FAMILIA'; }
+
+async function _docsExcluir(idMon, valor) {
+  try { await writeToSheet('PERSONAL', { REQUIERE_DOCS: valor }, idMon); await loadAllData(); documentacionSec(); }
+  catch(e) { showToast('Error: ' + (e.message||e), 'error'); }
+}
+function _docsAvisarWA(idMon) {
+  const p = (DB.personal||[]).find(x => String(x.ID_MONITOR) === String(idMon)); if (!p) return;
+  const tel = String(p['TELÉFONO']||p.TELEFONO||'').replace(/\D/g,'');
+  if (!tel) { showToast('Esta persona no tiene teléfono registrado','error'); return; }
+  const e = _docsEstadoTrab(idMon);
+  const msg = 'Hola ' + String(p.NOMBRE||'').split(' ')[0] + ' \u{1F44B}\n\nTe faltan por entregar en la app (SMApp360 → Documentación):\n'
+    + e.faltan.map(i => '• ' + i.def.titulo).join('\n') + '\n\nPuedes subirlos haciendo una foto con el móvil. ¡Gracias!\nSM Academia';
+  window.open('https://api.whatsapp.com/send?phone=' + (tel.length === 9 ? '34' + tel : tel) + '&text=' + encodeURIComponent(msg), '_blank');
+}
+
+function modalDocPersonal(idMon, tipo) {
+  const p = (DB.personal||[]).find(x => String(x.ID_MONITOR) === String(idMon)); if (!p) return;
+  const def = _DOCS_LAB.find(d => d.tipo === tipo);
+  const doc = _docVigente(idMon, tipo), est = doc ? doc.ESTADO : 'FALTA';
+  const [bc, bt] = _DOC_CHIP[est] || _DOC_CHIP.FALTA;
+  openModal(def.titulo + ' · ' + (p.NOMBRE||'') + ' ' + (p.APELLIDOS||''),
+    `<div style="display:flex;gap:8px;align-items:center;margin-bottom:10px"><span class="badge ${bc}">${bt}</span>
+        ${doc && est!=='NO_APLICA' ? `<a href="${esc(doc.URL)}" target="_blank" rel="noopener" class="btn btn-sm btn-secondary">📎 Ver archivo</a><span style="font-size:11px;color:var(--text3)">subido el ${esc(fmtFecha(doc.FECHA_SUBIDA))}</span>` : ''}</div>
+     ${est==='RECHAZADO' && doc?.NOTAS ? `<div style="font-size:12px;color:var(--red);margin-bottom:8px">Motivo del rechazo: ${esc(doc.NOTAS)}</div>` : ''}
+     ${est==='NO_APLICA' && doc?.NOTAS ? `<div style="font-size:12px;color:var(--text3);margin-bottom:8px">Motivo: ${esc(doc.NOTAS)}</div>` : ''}
+     <div style="margin-bottom:12px"><label class="btn btn-sm btn-secondary" style="cursor:pointer;margin:0">⬆ Subir / reemplazar archivo (queda validado)
+        <input type="file" accept="image/*,application/pdf" style="display:none" onchange="_docsSubirAdmin('${esc(String(idMon))}','${tipo}',this)"></label></div>
+     <div class="field"><label>Motivo (para rechazar o marcar «no aplica»)</label><input id="dp-motivo" placeholder="Ej.: foto borrosa, falta una cara…"></div>`,
+    `<button class="btn btn-secondary" onclick="closeModal()">Cerrar</button>
+     <button class="btn btn-secondary" onclick="_docsDecidir('${esc(String(idMon))}','${tipo}','NO_APLICA')">No aplica</button>
+     ${doc && est!=='NO_APLICA' ? `<button class="btn btn-secondary" style="color:var(--red)" onclick="_docsDecidir('${esc(String(idMon))}','${tipo}','RECHAZADO')">Rechazar</button>` : ''}
+     ${doc && est==='SUBIDO' ? `<button class="btn btn-primary" onclick="_docsDecidir('${esc(String(idMon))}','${tipo}','VALIDADO')">✓ Validar</button>` : ''}`);
+}
+async function _docsSubirAdmin(idMon, tipo, input) {
+  const file = input.files && input.files[0]; if (!file) return;
+  showToast('Subiendo…','info');
+  try { await _docsSubirArchivo(idMon, tipo, file, true); closeModal(); showToast('Documento subido y validado'); _refreshBadgeDocs(); documentacionSec(); }
+  catch(e) { showToast(e.message || 'Error al subir', 'error'); input.value = ''; }
+}
+async function _docsDecidir(idMon, tipo, estado) {
+  const doc = _docVigente(idMon, tipo);
+  const motivo = (document.getElementById('dp-motivo')||{}).value || '';
+  if (estado === 'RECHAZADO' && !motivo.trim()) { showToast('Indica el motivo del rechazo','error'); return; }
+  if (estado === 'NO_APLICA' && !motivo.trim()) { showToast('Indica por qué no aplica','error'); return; }
+  const hoy = new Date().toISOString().slice(0,10);
+  try {
+    if (estado === 'NO_APLICA') {
+      if (doc) await writeToSheet('DOCS_PERSONAL', { ESTADO: 'REEMPLAZADO' }, doc.ID);
+      await writeToSheet('DOCS_PERSONAL', { ID_MONITOR: String(idMon), TIPO: tipo, ESTADO: 'NO_APLICA', FECHA_SUBIDA: hoy, SUBIDO_POR: String(currentUser.id), VALIDADO_POR: String(currentUser.id), FECHA_VALIDACION: hoy, NOTAS: motivo.trim() }, null);
+    } else {
+      await writeToSheet('DOCS_PERSONAL', { ESTADO: estado, VALIDADO_POR: String(currentUser.id), FECHA_VALIDACION: hoy, NOTAS: estado==='RECHAZADO' ? motivo.trim() : (doc.NOTAS||'') }, doc.ID);
+    }
+    await loadAllData(); closeModal();
+    showToast(estado==='VALIDADO' ? 'Documento validado' : estado==='RECHAZADO' ? 'Documento rechazado: el trabajador verá el aviso' : 'Marcado como no aplica');
+    _refreshBadgeDocs(); documentacionSec();
+  } catch(e) { showToast('Error: ' + (e.message||e), 'error'); }
+}
+
+function modalEnviarDocsLaborales() {
+  openModal('Enviar documentación laboral a la asesoría',
+    `<p style="font-size:13px;line-height:1.6">Se creará en Drive la carpeta <em>SM Academia / Envíos asesoría / Documentación laboral / hoy</em> con una subcarpeta por trabajador/a (sus 5 documentos y sus protocolos firmados) y un índice en Excel. Se compartirá con la asesoría y se les enviará el enlace por email.</p>
+     <div class="field"><label>Email de la asesoría</label><input id="dl-email" type="email" value="${_DOCS_ASESORIA_EMAIL}"></div>
+     <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin:8px 0"><input type="checkbox" id="dl-zip"> Incluir también un ZIP con todo</label>
+     <div style="font-size:12px;color:var(--amber)">⚠ Contiene datos personales (DNI, contratos). Se envía solo cuando todo el personal está completo y validado.</div>
+     <div id="dl-res" style="font-size:13px;margin-top:10px"></div>`,
+    `<button class="btn btn-secondary" onclick="closeModal()">Cerrar</button>
+     <button class="btn btn-primary" id="dl-btn" onclick="_docsEnviarLaborales(false)">✉ Preparar y enviar</button>`);
+}
+async function _docsEnviarLaborales(enlacePublico) {
+  const email = (document.getElementById('dl-email')||{}).value || _DOCS_ASESORIA_EMAIL;
+  const zip = !!(document.getElementById('dl-zip')||{}).checked;
+  if (!enlacePublico && !confirm('Se compartirá con ' + email + ' y se le enviará un email. ¿Continuar?')) return;
+  const btn = document.getElementById('dl-btn'), res = document.getElementById('dl-res');
+  if (btn) btn.disabled = true; if (res) res.innerHTML = '⏳ Preparando carpeta en Drive… (puede tardar un minuto)';
+  try {
+    const r = await (await fetch(GAS_URL, { method: 'POST', body: JSON.stringify({ action: 'ENVIAR_DOCS_LABORALES_ASESORIA', email, incluirZip: zip, enlacePublico: !!enlacePublico }) })).json();
+    if (r.necesitaEnlacePublico) { if (confirm(r.error)) return _docsEnviarLaborales(true); if (res) res.innerHTML = '<span style="color:var(--amber)">No se compartió. Carpeta preparada: <a href="'+esc(r.url)+'" target="_blank">abrir en Drive</a></span>'; }
+    else if (!r.ok) { if (res) res.innerHTML = '<span style="color:var(--red)">'+esc(r.error||'Error')+(r.faltan ? '<br>'+r.faltan.slice(0,8).map(esc).join('<br>') : '')+'</span>'; }
+    else if (res) res.innerHTML = `<div style="color:var(--green)">✓ Enviado a ${esc(r.enviado)} · ${r.trabajadores} trabajadores · ${r.documentos} documentos${r.protocolos?' · '+r.protocolos+' protocolos firmados':''}</div>
+      <div style="margin-top:6px"><a href="${esc(r.url)}" target="_blank" class="btn btn-sm btn-secondary">📁 Abrir carpeta</a>${r.zipUrl?` <a href="${esc(r.zipUrl)}" target="_blank" class="btn btn-sm btn-secondary">🗜 ZIP</a>`:''}</div>
+      ${r.errores&&r.errores.length?`<div style="color:var(--amber);font-size:11px;margin-top:6px">⚠ ${esc(r.errores.slice(0,3).join(' · '))}</div>`:''}`;
+  } catch(e) { if (res) res.innerHTML = '<span style="color:var(--red)">'+esc(e.message||'Error')+'</span>'; }
+  if (btn) btn.disabled = false;
 }
 
 // ── Subida de CNDS ───────────────────────────────────────────────────────────
