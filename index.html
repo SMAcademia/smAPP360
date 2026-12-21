@@ -10878,8 +10878,11 @@ function _docsRequiere(p) {
   return ['MONITOR','ENTRENADOR','COORDINADOR'].includes(String(p?.ROL||'').toUpperCase());
 }
 function _docsTrabajadores() {
-  return (DB.personal||[]).filter(p => _docsRequiere(p) && !String(p.ACTIVO||'SÍ').toUpperCase().startsWith('N'));
+  const hoy = new Date().toISOString().slice(0,10);
+  return (DB.personal||[]).filter(p => _docsRequiere(p) && !String(p.ACTIVO||'SÍ').toUpperCase().startsWith('N') && !(p.FECHA_BAJA && String(p.FECHA_BAJA).slice(0,10) <= hoy));
 }
+// Los documentos de personas dadas de baja (o a quienes no se exige documentación) no generan avisos ni solicitudes
+function _docsDeActivo(d) { return _docsTrabajadores().some(t => String(t.ID_MONITOR) === String(d.ID_MONITOR)); }
 function _docVigente(idMon, tipo) {
   const l = (DB.docsPersonal||[]).filter(d => String(d.ID_MONITOR) === String(idMon) && d.TIPO === tipo && d.ESTADO !== 'REEMPLAZADO');
   return l.length ? l[l.length-1] : null;
@@ -11011,7 +11014,7 @@ function _docsFirmarTrab(idMon, tipo) {
 }
 // Firma de la empresa (administración): la misma firma guardada, colocada junto a «representante de la empresa»
 function _docsPorFirmarEmpresa() {
-  return (DB.docsPersonal||[]).filter(d => ['SUBIDO','VALIDADO','POR_FIRMAR'].includes(d.ESTADO) && _DOCS_LAB.find(x => x.tipo === d.TIPO)?.firmantes?.includes('E')
+  return (DB.docsPersonal||[]).filter(d => _docsDeActivo(d) && ['SUBIDO','VALIDADO','POR_FIRMAR'].includes(d.ESTADO) && _DOCS_LAB.find(x => x.tipo === d.TIPO)?.firmantes?.includes('E')
     && /\.pdf$/i.test(d.ARCHIVO || '') && ['FALTA_EMPRESA','SIN_FIRMAR','PARCIAL'].includes(d.FIRMA_ESTADO) && _docDetalleFirma(d).partes?.E && _docDetalleFirma(d).partes.E.estado !== 'OK');
 }
 function _docsFirmarEmpresa(idMon, tipo, cola) {
@@ -11082,7 +11085,7 @@ function _docsMatrizAdminHtml() {
       <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">${otros.map(p => `<button class="btn btn-sm btn-secondary" onclick="_docsExcluir('${esc(String(p.ID_MONITOR))}','SÍ')">+ ${esc(p.NOMBRE)} ${esc(p.APELLIDOS||'')} (${esc(p.ROL||'')})</button>`).join('')}</div></details>` : ''}`;
 }
 function _docsFirmasCardHtml() {
-  const conFirma = (DB.docsPersonal||[]).filter(d => d.ESTADO !== 'REEMPLAZADO' && _DOCS_LAB.find(x => x.tipo === d.TIPO)?.firma);
+  const conFirma = (DB.docsPersonal||[]).filter(d => d.ESTADO !== 'REEMPLAZADO' && _docsDeActivo(d) && _DOCS_LAB.find(x => x.tipo === d.TIPO)?.firma);
   const sinAnalizar = _docsPendientesAnalisis(false).length, porPedir = _docsPorSolicitarFirma();
   const ya = conFirma.filter(d => ['OK_APP','OK_DIGITAL','OK_IMG','OK_MANUAL'].includes(d.FIRMA_ESTADO)).length;
   const pedidas = conFirma.filter(d => d.ESTADO === 'POR_FIRMAR').length;
@@ -11235,7 +11238,7 @@ function _docsPendientesAnalisis(forzar) {
   return (DB.docsPersonal||[]).filter(d => {
     const def = _DOCS_LAB.find(x => x.tipo === d.TIPO);
     const vieja = d.FIRMA_ESTADO && !['OK_MANUAL','OK_APP'].includes(d.FIRMA_ESTADO) && _docDetalleFirma(d).v !== _FIRMA_V;   // análisis hecho con una versión anterior del lector
-    return def?.firma && (d.ESTADO === 'SUBIDO' || d.ESTADO === 'VALIDADO') && (forzar || !_docsIntentados.has(d.ID)) && (forzar || !d.FIRMA_ESTADO || vieja) && d.FIRMA_ESTADO !== 'OK_MANUAL';
+    return def?.firma && _docsDeActivo(d) && (d.ESTADO === 'SUBIDO' || d.ESTADO === 'VALIDADO') && (forzar || !_docsIntentados.has(d.ID)) && (forzar || !d.FIRMA_ESTADO || vieja) && d.FIRMA_ESTADO !== 'OK_MANUAL';
   });
 }
 async function _docsAnalizarFirmas(forzar, silencioso) {
@@ -11266,7 +11269,7 @@ async function _docsAnalizarFirmas(forzar, silencioso) {
   return hechos;
 }
 function _docsPorSolicitarFirma() {
-  return (DB.docsPersonal||[]).filter(d => (d.ESTADO === 'SUBIDO' || d.ESTADO === 'VALIDADO') && (d.FIRMA_ESTADO === 'SIN_FIRMAR' || d.FIRMA_ESTADO === 'PARCIAL') && _DOCS_LAB.find(x => x.tipo === d.TIPO)?.firmantes?.includes('T'));
+  return (DB.docsPersonal||[]).filter(d => _docsDeActivo(d) && (d.ESTADO === 'SUBIDO' || d.ESTADO === 'VALIDADO') && (d.FIRMA_ESTADO === 'SIN_FIRMAR' || d.FIRMA_ESTADO === 'PARCIAL') && _DOCS_LAB.find(x => x.tipo === d.TIPO)?.firmantes?.includes('T'));
 }
 async function _docsSolicitarFirmas() {
   const lista = _docsPorSolicitarFirma(); if (!lista.length) return;

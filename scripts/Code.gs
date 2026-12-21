@@ -1500,6 +1500,8 @@ function subirDocPersonal_(body) {
 }
 
 function _requiereDocs_(p) {
+  var hoy = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  if (p.FECHA_BAJA && String(p.FECHA_BAJA).slice(0, 10) <= hoy) return false;   // causó baja
   var r = String(p.REQUIERE_DOCS || '').toUpperCase();
   if (r.indexOf('S') === 0) return true;
   if (r.indexOf('N') === 0) return false;
