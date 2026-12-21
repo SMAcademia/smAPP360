@@ -10354,16 +10354,26 @@ async function _firmarContratoAmpaConfirmar(templateDocId, titulo) {
 }
 
 // ═════════════════════════════════════════════════════════════════�
-//  FIRMA DE PDF ASISTIDA
-//  Lee el PDF, propone dónde firmar (junto a «Firma del trabajador», «Fdo.», etc.) y, si el documento
-//  exige firma en todas las páginas, propone una rúbrica en cada hoja. La firma se dibuja una vez y
-//  puede guardarse en el dispositivo para el resto de documentos.
+//  FIRMA DE PDF ASISTIDA (trabajador y empresa)
+//  La app lee el PDF, localiza la etiqueta de cada firmante («El/la Trabajador/a», «Firma del perceptor»,
+//  «El/la representante de la empresa»…) y propone la firma superpuesta y, si el documento lo exige, la rúbrica en
+//  todas las hojas (margen izquierdo si el propio documento lo indica). La persona revisa, mueve, añade o quita
+//  firmas a mano y acepta. La firma se dibuja una vez y queda guardada (dispositivo + hoja FIRMAS_GUARDADAS).
 // ═════════════════════════════════════════════════════════════════�
 let _pf = null;
 const _pfKey = () => 'sm_firma_' + (currentUser?.id || '');
-function _pfGuardada() { try { return localStorage.getItem(_pfKey()) || ''; } catch(_) { return ''; } }
-
-function _pfB64(bytes) { let s = ''; const k = 0x8000; for (let i = 0; i < bytes.length; i += k) s += String.fromCharCode.apply(null, bytes.subarray(i, i + k)); return btoa(s); }
+function _pfGuardadaLocal() { try { return localStorage.getItem(_pfKey()) || ''; } catch(_) { return ''; } }
+async function _pfCargarGuardada() {
+  const l = _pfGuardadaLocal(); if (l) return l;
+  try { const r = await (await fetch(GAS_URL, { method:'POST', body: JSON.stringify({ action:'OBTENER_FIRMA', monitorId: String(currentUser.id) }) })).json();
+    if (r.ok && r.img) { try { localStorage.setItem(_pfKey(), r.img); } catch(_) {} return r.img; } } catch(_) {}
+  return '';
+}
+function _pfGuardarFirma(img) {
+  try { localStorage.setItem(_pfKey(), img); } catch(_) {}
+  fetch(GAS_URL, { method:'POST', body: JSON.stringify({ action:'GUARDAR_FIRMA', monitorId: String(currentUser.id), img }) }).catch(() => {});
+}
+function _pfB64(bytes) { let t = ''; const k = 0x8000; for (let i = 0; i < bytes.length; i += k) t += String.fromCharCode.apply(null, bytes.subarray(i, i + k)); return btoa(t); }
 function _pfImg(src) { return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; }); }
 
 // Firma dibujada → PNG transparente recortado (el trazo no tapa el texto del documento)
@@ -10373,8 +10383,7 @@ function _pfTransparente(canvas) {
   const d = x.getImageData(0, 0, c.width, c.height); const a = d.data;
   let x0 = c.width, y0 = c.height, x1 = 0, y1 = 0;
   for (let i = 0; i < a.length; i += 4) {
-    const g = Math.min(a[i], a[i+1], a[i+2]);
-    const alpha = Math.max(0, Math.min(255, (255 - g) * 1.4));
+    const g = Math.min(a[i], a[i+1], a[i+2]); const alpha = Math.max(0, Math.min(255, (255 - g) * 1.4));
     a[i] = a[i+1] = a[i+2] = 20; a[i+3] = alpha;
     if (alpha > 25) { const px = (i/4) % c.width, py = Math.floor((i/4) / c.width); if (px<x0) x0=px; if (px>x1) x1=px; if (py<y0) y0=py; if (py>y1) y1=py; }
   }
@@ -10386,25 +10395,46 @@ function _pfTransparente(canvas) {
   return o.toDataURL('image/png');
 }
 
+// Etiquetas de firma de cada parte. T = trabajador, E = empresa. Se toleran filas con varias etiquetas en un mismo texto.
+function _firmaAnclasPag(items) {
+  const out = [];
+  items.forEach(it => {
+    const s = it.s; if (s.length > 130) return;
+    const limpio = s.replace(/[:.]+\s*$/, '').replace(/, si procede/i, '');
+    const etiqueta = !/[,;()]/.test(limpio) && !/\.\s/.test(limpio) && limpio.split(/\s+/).length <= 18;
+    const usado = new Array(s.length).fill(false);
+    const scan = (re, c, soloEtiqueta) => { re.lastIndex = 0; let m;
+      while ((m = re.exec(s))) { if (soloEtiqueta && !etiqueta) continue; const a = m.index, b = a + m[0].length;
+        if (usado.slice(a, b).some(Boolean)) continue; for (let k = a; k < b; k++) usado[k] = true;
+        out.push({ c, cx: it.x + it.w * ((a + b) / 2) / s.length, y: it.y, h: it.h }); } };
+    scan(/representante legal(?: del?(?:\/de la)? menor(?:, si procede)?| de los trabajadores)?/ig, 'otro', false);
+    scan(/firma autorizada y sello de la empresa(?: o entidad pagadora)?|representante de la empresa|representante|de la empresa/ig, 'E', true);
+    scan(/firma del perceptor|firma de la persona trabajadora|trabajador(?:\/a|a)?/ig, 'T', true);
+  });
+  return out;
+}
+function _pfColisiones(pg, x, y, w, h) {
+  const x1 = x + w, y1 = y + h; let n = 0;
+  pg.items.forEach(it => { if (it.x < x1 && it.x + it.w > x && it.y < y1 && it.y + it.h > y) n++; });
+  return n;
+}
+
 async function modalFirmaPDF(fileId, titulo, opts) {
-  _pf = { fileId, titulo, opts: opts || {}, sigImg: null, aspect: 0.3, pdfBytes: null, pdfDoc: null, nPag: 0, pag: 1, todas: false, firma: null, rub: null, pags: [], info: '' };
-  const guardada = _pfGuardada();
+  const o = Object.assign({ rol: 'T' }, opts || {});
+  _pf = { fileId, titulo, opts: o, rol: o.rol, sigImg: null, aspect: 0.3, pdfBytes: null, pdfDoc: null, nPag: 0, pag: 1, todas: false, margen: false, marks: [], rubPos: null, pags: [], info: '', n: 0 };
   openModal('✍️ ' + titulo, `
-    <p style="font-size:13px;color:var(--text2);margin:0 0 10px"><strong>Paso 1 de 2</strong> — Tu firma</p>
-    ${guardada ? `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;padding:10px;border:1px solid var(--border2);border-radius:8px">
-        <img src="${guardada}" style="height:48px;background:#fff;border:1px solid var(--border2);border-radius:4px;padding:3px">
-        <button class="btn btn-primary" onclick="_pfUsarGuardada()">Usar mi firma guardada →</button>
-        <button class="btn btn-sm btn-secondary" onclick="_pfBorrarGuardada()">Borrar</button></div>
-      <p style="font-size:12px;color:var(--text3);margin:0 0 6px">o dibuja una nueva:</p>` : ''}
+    <p style="font-size:13px;color:var(--text2);margin:0 0 10px"><strong>Paso 1 de 2</strong> — ${o.rol === 'E' ? 'Tu firma como representante de la empresa' : 'Tu firma'}</p>
+    <div id="pf-guardada"></div>
     <div style="border:1px solid var(--border2);border-radius:8px;overflow:hidden;background:#fff">
       <canvas id="pf-canvas" width="500" height="130" style="display:block;width:100%;cursor:crosshair;touch-action:none"></canvas>
     </div>
-    <label style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--text2);margin-top:8px"><input type="checkbox" id="pf-guardar" checked> Guardar mi firma en este dispositivo para los próximos documentos</label>
+    <p style="font-size:11px;color:var(--text3);margin:4px 0 0">Firma con el dedo (o el ratón) en el recuadro.</p>
+    <label style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--text2);margin-top:8px"><input type="checkbox" id="pf-guardar" checked> Guardar mi firma para los próximos documentos</label>
     <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px">
       <button class="btn btn-sm btn-secondary" onclick="_pfLimpiar()">🗑 Limpiar</button>
       <button id="btn-pf-next" class="btn btn-primary" disabled onclick="_pfPasoPosicion()">Siguiente →</button>
     </div>`);
-  const canvas = document.getElementById('pf-canvas'); const ctx = canvas.getContext('2d');
+  const canvas = document.getElementById('pf-canvas'), ctx = canvas.getContext('2d');
   ctx.fillStyle = '#fff'; ctx.fillRect(0,0,500,130); ctx.strokeStyle = '#111'; ctx.lineWidth = 2.5; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   let drawing = false;
   const pos = e => { const r = canvas.getBoundingClientRect(); const t = e.touches ? e.touches[0] : e; return { x: (t.clientX-r.left)*(500/r.width), y: (t.clientY-r.top)*(130/r.height) }; };
@@ -10415,94 +10445,82 @@ async function modalFirmaPDF(fileId, titulo, opts) {
   canvas.addEventListener('touchstart', e => { e.preventDefault(); start(e); }, { passive:false });
   canvas.addEventListener('touchmove',  e => { e.preventDefault(); move(e); },  { passive:false });
   canvas.addEventListener('touchend', () => drawing = false);
+  _pfCargarGuardada().then(g => {   // firma guardada: un toque y a revisar
+    const c = document.getElementById('pf-guardada'); if (!g || !c) return; _pf.guardada = g;
+    c.innerHTML = `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;padding:10px;border:1px solid var(--border2);border-radius:8px">
+        <img src="${g}" style="height:48px;background:#fff;border:1px solid var(--border2);border-radius:4px;padding:3px">
+        <button class="btn btn-primary" onclick="_pfUsarGuardada()">Usar mi firma guardada →</button>
+        <button class="btn btn-sm btn-secondary" onclick="_pfBorrarGuardada()">Borrar</button></div>
+      <p style="font-size:12px;color:var(--text3);margin:0 0 6px">o dibuja una nueva:</p>`;
+  });
 }
-function _pfLimpiar() {
-  const c = document.getElementById('pf-canvas'); if (!c) return;
-  const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0,0,500,130);
-  document.getElementById('btn-pf-next').disabled = true;
-}
-function _pfBorrarGuardada() { try { localStorage.removeItem(_pfKey()); } catch(_) {} modalFirmaPDF(_pf.fileId, _pf.titulo, _pf.opts); }
-async function _pfUsarGuardada() { _pf.sigImg = _pfGuardada(); const im = await _pfImg(_pf.sigImg); _pf.aspect = im.naturalHeight / im.naturalWidth; return _pfVisor(); }
+function _pfLimpiar() { const c = document.getElementById('pf-canvas'); if (!c) return; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0,0,500,130); document.getElementById('btn-pf-next').disabled = true; }
+function _pfBorrarGuardada() { try { localStorage.removeItem(_pfKey()); } catch(_) {} fetch(GAS_URL, { method:'POST', body: JSON.stringify({ action:'GUARDAR_FIRMA', monitorId: String(currentUser.id), img: '' }) }).catch(() => {}); const c = document.getElementById('pf-guardada'); if (c) c.innerHTML = ''; }
+async function _pfUsarGuardada() { _pf.sigImg = _pf.guardada || _pfGuardadaLocal(); const im = await _pfImg(_pf.sigImg); _pf.aspect = im.naturalHeight / im.naturalWidth; return _pfVisor(); }
 async function _pfPasoPosicion() {
   const canvas = document.getElementById('pf-canvas'); if (!canvas) return;
   _pf.sigImg = _pfTransparente(canvas);
-  if (document.getElementById('pf-guardar')?.checked) { try { localStorage.setItem(_pfKey(), _pf.sigImg); } catch(_) {} }
+  if (document.getElementById('pf-guardar')?.checked) { if (_pf.sigImg.length > 45000) { const im0 = await _pfImg(_pf.sigImg); const k = Math.sqrt(40000 / _pf.sigImg.length) ; const c2 = document.createElement('canvas'); c2.width = Math.round(im0.naturalWidth*k); c2.height = Math.round(im0.naturalHeight*k); c2.getContext('2d').drawImage(im0,0,0,c2.width,c2.height); _pf.sigImg = c2.toDataURL('image/png'); } _pfGuardarFirma(_pf.sigImg); }
   const im = await _pfImg(_pf.sigImg); _pf.aspect = im.naturalHeight / im.naturalWidth;
   return _pfVisor();
 }
 
-// ── Lectura del PDF y propuesta de firma ──────────────────────────────────
-const _PF_ANCLAS = [
-  { p: 4, re: /firma\s*(del|de la|del\/la|de el)?\s*(el\/la\s*)?(trabajador|trabajadora|empleado|empleada|interesado|interesada|perceptor|perceptora)/i },
-  { p: 3, re: /^\s*(el|la|el\/la|los)?\s*(trabajador|trabajadora|trabajador\/a|empleado|empleada|empleado\/a)\s*[:.]?\s*$/i },
-  { p: 2, re: /(firma|fdo\.?|firmado|recib[ií]|enterado|conforme)\s*[:.]?\s*(del?|de la)?\s*(trabajador|trabajadora|trabajador\/a|empleado|empleada)?\s*[:.]?\s*$/i },
-];
-const _PF_HINT_TODAS = /(r[uú]brica|r[uú]bri|firma|firmar|visar|inicial).{0,60}(todas|cada).{0,25}(p[aá]gina|hoja)|todas las (p[aá]ginas|hojas)|cada una de las (p[aá]ginas|hojas)/i;
-
+// ── Lectura del PDF y propuesta ──────────────────────────────────────────
+const _PF_HINT_TODAS = /(r[uú]brica|firma|firmar|visar|inicial).{0,60}(todas|cada).{0,25}(p[aá]gina|hoja)|todas las (p[aá]ginas|hojas)|cada una de las (p[aá]ginas|hojas)/i;
 async function _pfAnalizar() {
   const pags = [];
   for (let i = 1; i <= _pf.nPag; i++) {
-    const page = await _pf.pdfDoc.getPage(i);
-    const vp = page.getViewport({ scale: 1 });
-    const tc = await page.getTextContent();
-    const items = tc.items.filter(it => it.str && it.str.trim())
-      .map(it => ({ s: it.str, x: it.transform[4], y: it.transform[5], w: it.width || 0, h: Math.abs(it.height) || Math.abs(it.transform[3]) || 10 }));
-    pags.push({ w: vp.width, h: vp.height, items, rot: page.rotate || 0 });
+    const page = await _pf.pdfDoc.getPage(i), vp = page.getViewport({ scale: 1 }), tc = await page.getTextContent();
+    pags.push({ w: vp.width, h: vp.height, rot: page.rotate || 0,
+      items: tc.items.filter(it => it.str && it.str.trim()).map(it => ({ s: it.str.trim(), x: it.transform[4], y: it.transform[5], w: it.width || 0, h: Math.abs(it.height) || Math.abs(it.transform[3]) || 10 })) });
   }
   _pf.pags = pags;
-  const todoTexto = pags.map(p => p.items.map(i => i.s).join(' ')).join(' ');
-  const hint = _PF_HINT_TODAS.test(todoTexto);
-
-  // Candidatos de ancla: etiquetas cortas en la mitad inferior de cada página
-  let mejor = null;
-  pags.forEach((pg, idx) => {
-    if (pg.rot) return;
-    pg.items.forEach(it => {
-      const t = it.s.trim();
-      if (t.length > 48 || it.y > pg.h * 0.6) return;
-      const a = _PF_ANCLAS.find(an => an.re.test(t));
-      if (!a) return;
-      const score = a.p * 10 + (idx === pags.length - 1 ? 6 : 0) + (1 - it.y / pg.h) * 3;
-      if (!mejor || score > mejor.score) mejor = { score, page: idx + 1, it, texto: t };
-    });
-  });
-  const w = Math.min(130, 60 / Math.max(0.1, _pf.aspect)), h = w * _pf.aspect;
-  if (mejor) {
-    const pg = pags[mejor.page - 1], it = mejor.it;
-    const cands = [
-      { x: it.x, y: it.y + it.h + 3 },                       // encima de la etiqueta
-      { x: it.x + it.w + 8, y: it.y - h * 0.25 },            // a la derecha
-      { x: it.x, y: it.y - h - 3 },                           // debajo
-    ];
-    const mejorC = cands.map(c => ({ ...c, col: _pfColisiones(pg, c.x, c.y, w, h) })).sort((a, b) => a.col - b.col)[0];
-    _pf.firma = { page: mejor.page, x: Math.max(8, Math.min(pg.w - w - 8, mejorC.x)), y: Math.max(8, Math.min(pg.h - h - 8, mejorC.y)), w };
-    _pf.info = `Firma propuesta en la página ${mejor.page}, junto a «${mejor.texto}».`;
+  const texto = pags.map(p => p.items.map(i => i.s).join(' ')).join(' ');
+  _pf.margen = /margen\s+izquierdo/i.test(texto);
+  const def = _DOCS_LAB.find(x => x.tipo === _pf.opts.tipo);
+  _pf.todas = pags.length > 1 && (_pf.margen || _PF_HINT_TODAS.test(texto) || (_pf.opts.todas !== undefined ? !!_pf.opts.todas : (def ? !!def.todas : /contrato|acuerdo|condiciones de trabajo|transparencia|elementos esenciales/i.test(_pf.titulo))));
+  const anclas = pags.map(p => p.rot ? [] : _firmaAnclasPag(p.items).filter(a => a.y < p.h * 0.75));
+  let fp = 0; anclas.forEach((a, i) => { if (a.some(x => x.c === 'T' || x.c === 'E')) fp = i + 1; });
+  const w = Math.min(130, 60 / Math.max(0.1, _pf.aspect)), h = w * _pf.aspect, rol = _pf.rol;
+  const ancla = fp ? anclas[fp - 1].filter(a => a.c === rol).sort((a, b) => b.y - a.y)[0] : null;
+  if (ancla) {
+    const pg = pags[fp - 1], x0 = ancla.cx - w / 2;
+    const cands = [{ x: x0, y: ancla.y - h - 6 }, { x: x0, y: ancla.y + ancla.h + 4 }, { x: ancla.cx + 40, y: ancla.y - h * 0.5 }];   // debajo, encima, a la derecha
+    const m = cands.map(c => ({ ...c, col: _pfColisiones(pg, Math.max(8, c.x), Math.max(8, c.y), w, h) })).sort((a, b) => a.col - b.col)[0];
+    _pf.marks.push({ id: 1, page: fp, k: 'firma', w, x: Math.max(8, Math.min(pg.w - w - 8, m.x)), y: Math.max(8, Math.min(pg.h - h - 8, m.y)) });
+    _pf.info = `Firma propuesta en la página ${fp}, junto a «${rol === 'E' ? 'representante de la empresa' : 'trabajador/a'}».`;
   } else {
-    const pg = pags[pags.length - 1];
-    let y = 70; for (let k = 0; k < 8 && _pfColisiones(pg, pg.w - w - 50, y, w, h) > 0; k++) y += 24;
-    _pf.firma = { page: pags.length, x: pg.w - w - 50, y, w };
-    _pf.info = 'No he encontrado el sitio de la firma (¿es un escaneo?). La propongo abajo a la derecha de la última página; muévela si hace falta.';
+    const pg = pags[pags.length - 1]; let y = 80; for (let k = 0; k < 8 && _pfColisiones(pg, pg.w * (rol === 'E' ? 0.35 : 0.6), y, w, h) > 0; k++) y += 24;
+    fp = pags.length; _pf.marks.push({ id: 1, page: fp, k: 'firma', w, x: pg.w * (rol === 'E' ? 0.35 : 0.6), y });
+    _pf.info = `No encuentro la etiqueta de ${rol === 'E' ? 'la empresa' : 'firma del trabajador'} (¿es un escaneo?). Propongo la firma en la última página; muévela si hace falta.`;
   }
-  // Rúbrica (firma pequeña) en el margen inferior derecho
-  const rw = Math.min(62, 28 / Math.max(0.1, _pf.aspect)), rh = rw * _pf.aspect, ref = pags[0];
-  let ry = 20; for (let k = 0; k < 5 && _pfColisiones(ref, ref.w - rw - 26, ry, rw, rh) > 0; k++) ry += 16;
-  _pf.rub = { fx: (ref.w - rw - 26) / ref.w, fy: ry / ref.h, fw: rw / ref.w };
-
-  if (/margen\s+izquierdo/i.test(todoTexto)) {   // «todas las páginas deberán ir firmadas en el margen izquierdo»
-    const minX = Math.min(...pags.flatMap(pg => pg.items.map(it => it.x)).filter(x => x > 2), 60);
-    const rw2 = Math.max(22, Math.min(60, minX - 8)), ref2 = pags[0];
-    let ry2 = ref2.h * 0.3; for (let k = 0; k < 6 && _pfColisiones(ref2, 4, ry2, rw2, rw2 * _pf.aspect) > 0; k++) ry2 += 26;
-    _pf.rub = { fx: 4 / ref2.w, fy: ry2 / ref2.h, fw: rw2 / ref2.w };
-    _pf.info += ' El documento pide rubricar en el margen izquierdo.';
+  _pf.firmaPag = fp;
+  // posición de la rúbrica
+  const rw = Math.max(22, Math.min(60, 26 / Math.max(0.1, _pf.aspect))), rh = rw * _pf.aspect, ref = pags[0], desp = rol === 'E' ? 0.1 : 0;   // en margen: trabajador y empresa apilados
+  if (_pf.margen) {
+    const minX = Math.min(...pags.flatMap(pg => pg.items.map(it => it.x)).filter(x => x > 2), 60), rw2 = Math.max(22, Math.min(rw, minX - 8));
+    let ry = ref.h * (0.3 + desp); for (let k = 0; k < 6 && _pfColisiones(ref, 4, ry, rw2, rw2 * _pf.aspect) > 0; k++) ry += 26;
+    _pf.rubPos = { fx: 4 / ref.w, fy: ry / ref.h, fw: rw2 / ref.w };
+    _pf.info += ' El documento pide firmar todas las hojas en el margen izquierdo.';
+  } else {
+    let ry = 20; for (let k = 0; k < 5 && _pfColisiones(ref, ref.w - rw - 26 - (rol === 'E' ? rw + 8 : 0), ry, rw, rh) > 0; k++) ry += 16;
+    _pf.rubPos = { fx: (ref.w - rw - 26 - (rol === 'E' ? rw + 8 : 0)) / ref.w, fy: ry / ref.h, fw: rw / ref.w };
+    if (_pf.todas) _pf.info += ' El documento exige firmar todas las hojas.';
   }
-  const kw = /contrato|acuerdo|condiciones de trabajo|transparencia/i.test(_pf.titulo);
-  _pf.todas = pags.length > 1 && (hint || (_pf.opts.todas !== undefined ? !!_pf.opts.todas : kw));
-  if (hint) _pf.info += ' El documento pide firmar todas las páginas.';
+  _pfGenerarRubricas();
 }
-function _pfColisiones(pg, x, y, w, h) {
-  const x1 = x + w, y1 = y + h; let n = 0;
-  pg.items.forEach(it => { if (it.x < x1 && it.x + it.w > x && it.y < y1 && it.y + it.h > y) n++; });
-  return n;
+function _pfGenerarRubricas() {
+  _pf.marks = _pf.marks.filter(m => m.k !== 'rub' || m.manual);
+  if (!_pf.todas) return;
+  const sin = _pf.opts.paginasSin;
+  _pf.pags.forEach((pg, i) => {
+    const n = i + 1;
+    if (sin && !sin.includes(n)) return;
+    if (n === _pf.firmaPag && !_pf.margen) return;
+    if (_pf.marks.some(m => m.page === n && m.k === 'rub')) return;
+    const w = _pf.rubPos.fw * pg.w; _pf.marks.push({ id: ++_pf.n + 1000, page: n, k: 'rub', w, x: _pf.rubPos.fx * pg.w, y: _pf.rubPos.fy * pg.h });
+  });
+  if (sin) _pf.marks = _pf.marks.filter(m => m.k !== 'firma' || sin.includes(m.page));
 }
 
 async function _pfVisor() {
@@ -10512,130 +10530,107 @@ async function _pfVisor() {
     <div id="pf-viewer" style="display:none">
       <div id="pf-info" style="font-size:12px;background:var(--bg2);border-radius:6px;padding:8px 10px;margin-bottom:8px;color:var(--text2)"></div>
       <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin-bottom:8px"><input type="checkbox" id="pf-todas" onchange="_pfToggleTodas(this.checked)"> Firmar todas las páginas (rúbrica en cada hoja)</label>
-      <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:12px;flex-wrap:wrap">
+      <div style="display:flex;align-items:center;gap:6px;margin-bottom:8px;font-size:12px;flex-wrap:wrap">
         <button class="btn btn-sm btn-secondary" id="btn-pf-prev" onclick="_pfCambiarPag(-1)">‹</button>
         <span id="pf-pag-info" style="color:var(--text2)"></span>
         <button class="btn btn-sm btn-secondary" id="btn-pf-next2" onclick="_pfCambiarPag(1)">›</button>
-        <button class="btn btn-sm btn-secondary" style="margin-left:auto" onclick="_pfFirmaAqui()">Poner la firma completa en esta página</button>
+        <button class="btn btn-sm btn-secondary" style="margin-left:auto" onclick="_pfAnadir()">＋ Firma en esta página</button>
+        <button class="btn btn-sm btn-secondary" id="btn-pf-todas-pos" style="display:none" onclick="_pfAplicarATodas()">Misma posición en todas las hojas</button>
       </div>
       <div id="pf-canvas-wrap" style="position:relative;border:1px solid var(--border2);border-radius:6px;overflow:hidden;background:#555;user-select:none;touch-action:pan-y">
-        <canvas id="pf-render" style="display:block;width:100%"></canvas>
-        <img id="pf-ov-firma" src="${_pf.sigImg}" style="position:absolute;cursor:grab;border:2px dashed #2e7d32;border-radius:3px;background:rgba(255,255,255,.35);touch-action:none">
-        <img id="pf-ov-rub" src="${_pf.sigImg}" style="position:absolute;cursor:grab;border:2px dashed #1565c0;border-radius:3px;background:rgba(255,255,255,.35);touch-action:none;display:none">
+        <canvas id="pf-render" style="display:block;width:100%"></canvas><div id="pf-marks"></div>
       </div>
-      <p style="font-size:11px;color:var(--text3);margin:6px 0 0">Verde: firma completa · Azul: rúbrica de las demás páginas. Arrástralas si no están bien colocadas.</p>
+      <p style="font-size:11px;color:var(--text3);margin:6px 0 0">Verde: firma · Azul: rúbrica de hoja. Arrástralas, quítalas con ✕ o añade más donde quieras. Si te parece bien, pulsa «Aceptar y firmar».</p>
     </div>
     <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
       <button class="btn btn-secondary" onclick="modalFirmaPDF(_pf.fileId,_pf.titulo,_pf.opts)">← Volver</button>
-      <button id="btn-pf-firmar" class="btn btn-primary" disabled onclick="_pfConfirmar()">✍️ Firmar documento</button>
+      <button id="btn-pf-firmar" class="btn btn-primary" disabled onclick="_pfConfirmar()">✍️ Aceptar y firmar</button>
     </div>`);
   try {
     await _cargarLibsPDF();
     const r = await fetch(GAS_URL, { method:'POST', body: JSON.stringify({ action:'OBTENER_PDF_B64', fileId: _pf.fileId }) });
-    const d = await r.json();
-    if (!d.ok) { document.getElementById('pf-loading').textContent = 'Error: ' + d.error; return; }
-    const raw = atob(d.b64); _pf.pdfBytes = new Uint8Array(raw.length);
-    for (let i = 0; i < raw.length; i++) _pf.pdfBytes[i] = raw.charCodeAt(i);
+    const d = await r.json(); if (!d.ok) { document.getElementById('pf-loading').textContent = 'Error: ' + d.error; return; }
+    const raw = atob(d.b64); _pf.pdfBytes = new Uint8Array(raw.length); for (let i = 0; i < raw.length; i++) _pf.pdfBytes[i] = raw.charCodeAt(i);
     _pf.nombre = d.nombre || _pf.titulo;
-    _pf.pdfDoc = await window.pdfjsLib.getDocument({ data: _pf.pdfBytes.slice(0) }).promise;
-    _pf.nPag = _pf.pdfDoc.numPages;
+    _pf.pdfDoc = await window.pdfjsLib.getDocument({ data: _pf.pdfBytes.slice(0) }).promise; _pf.nPag = _pf.pdfDoc.numPages;
     await _pfAnalizar();
-    _pf.pag = _pf.firma.page;
-    document.getElementById('pf-loading').style.display = 'none';
-    document.getElementById('pf-viewer').style.display = 'block';
+    _pf.pag = _pf.firmaPag || 1;
+    document.getElementById('pf-loading').style.display = 'none'; document.getElementById('pf-viewer').style.display = 'block';
     document.getElementById('pf-info').textContent = _pf.info;
     const chk = document.getElementById('pf-todas'); chk.checked = _pf.todas; chk.disabled = _pf.nPag < 2;
     document.getElementById('btn-pf-firmar').disabled = false;
-    await _pfRenderPagina(); _pfIniciarDrag();
+    await _pfRenderPagina();
   } catch(e) { const l = document.getElementById('pf-loading'); if (l) l.textContent = 'Error cargando el PDF: ' + e.message; }
 }
-
 async function _pfRenderPagina() {
-  const page = await _pf.pdfDoc.getPage(_pf.pag);
-  const canvas = document.getElementById('pf-render'); if (!canvas) return;
-  const wrap = document.getElementById('pf-canvas-wrap');
-  const vp0 = page.getViewport({ scale: 1 });
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
-  const cssW = wrap.clientWidth || 340;
+  const page = await _pf.pdfDoc.getPage(_pf.pag), canvas = document.getElementById('pf-render'); if (!canvas) return;
+  const wrap = document.getElementById('pf-canvas-wrap'), vp0 = page.getViewport({ scale: 1 }), dpr = Math.min(2, window.devicePixelRatio || 1), cssW = wrap.clientWidth || 340;
   const vp = page.getViewport({ scale: (cssW / vp0.width) * dpr });
-  canvas.width = vp.width; canvas.height = vp.height;
-  canvas.style.height = (vp.height / dpr) + 'px';
+  canvas.width = vp.width; canvas.height = vp.height; canvas.style.height = (vp.height / dpr) + 'px';
   await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
   document.getElementById('pf-pag-info').textContent = `Página ${_pf.pag} / ${_pf.nPag}`;
-  document.getElementById('btn-pf-prev').disabled  = _pf.pag <= 1;
-  document.getElementById('btn-pf-next2').disabled = _pf.pag >= _pf.nPag;
-  _pfPosicionarOverlays();
+  document.getElementById('btn-pf-prev').disabled = _pf.pag <= 1; document.getElementById('btn-pf-next2').disabled = _pf.pag >= _pf.nPag;
+  _pfPintarMarcas();
 }
-function _pfEscala() { const pg = _pf.pags[_pf.pag - 1]; const c = document.getElementById('pf-render'); return { pg, s: (c.clientWidth || 340) / pg.w }; }
-function _pfPosicionarOverlays() {
-  const { pg, s } = _pfEscala();
-  const f = document.getElementById('pf-ov-firma'), r = document.getElementById('pf-ov-rub');
-  const mostrarF = _pf.firma.page === _pf.pag;
-  f.style.display = mostrarF ? '' : 'none';
-  if (mostrarF) { const h = _pf.firma.w * _pf.aspect; f.style.left = (_pf.firma.x * s) + 'px'; f.style.top = ((pg.h - _pf.firma.y - h) * s) + 'px'; f.style.width = (_pf.firma.w * s) + 'px'; f.style.height = (h * s) + 'px'; }
-  const mostrarR = _pf.todas && !mostrarF;
-  r.style.display = mostrarR ? '' : 'none';
-  if (mostrarR) { const rw = _pf.rub.fw * pg.w, rh = rw * _pf.aspect; r.style.left = (_pf.rub.fx * pg.w * s) + 'px'; r.style.top = ((pg.h - _pf.rub.fy * pg.h - rh) * s) + 'px'; r.style.width = (rw * s) + 'px'; r.style.height = (rh * s) + 'px'; }
+function _pfPintarMarcas() {
+  const pg = _pf.pags[_pf.pag - 1], c = document.getElementById('pf-render'), cont = document.getElementById('pf-marks'); if (!pg || !c || !cont) return;
+  const s = (c.clientWidth || 340) / pg.w; cont.innerHTML = '';
+  _pf.marks.filter(m => m.page === _pf.pag).forEach(m => {
+    const h = m.w * _pf.aspect, col = m.k === 'firma' ? '#2e7d32' : '#1565c0';
+    const el = document.createElement('div'); el.style.cssText = `position:absolute;left:${m.x*s}px;top:${(pg.h-m.y-h)*s}px;width:${m.w*s}px;height:${h*s}px;border:2px dashed ${col};border-radius:3px;background:rgba(255,255,255,.35);cursor:grab;touch-action:none`;
+    el.innerHTML = `<img src="${_pf.sigImg}" style="width:100%;height:100%;pointer-events:none;display:block"><button style="position:absolute;right:-9px;top:-9px;width:20px;height:20px;border-radius:10px;border:0;background:#c62828;color:#fff;font-size:11px;line-height:20px;padding:0;cursor:pointer" title="Quitar">✕</button>`;
+    el.querySelector('button').addEventListener('pointerdown', ev => { ev.stopPropagation(); });
+    el.querySelector('button').addEventListener('click', ev => { ev.stopPropagation(); _pf.marks = _pf.marks.filter(x => x !== m); _pfPintarMarcas(); });
+    let dx = 0, dy = 0, drag = false;
+    el.addEventListener('pointerdown', ev => { drag = true; el.setPointerCapture(ev.pointerId); dx = ev.clientX - el.offsetLeft; dy = ev.clientY - el.offsetTop; el.style.cursor = 'grabbing'; ev.preventDefault(); });
+    el.addEventListener('pointermove', ev => { if (!drag) return; const wrap = document.getElementById('pf-canvas-wrap');
+      const left = Math.max(0, Math.min(wrap.clientWidth - el.offsetWidth, ev.clientX - dx)), top = Math.max(0, Math.min(wrap.clientHeight - el.offsetHeight, ev.clientY - dy));
+      el.style.left = left + 'px'; el.style.top = top + 'px'; m.x = left / s; m.y = pg.h - top / s - el.offsetHeight / s; });
+    el.addEventListener('pointerup', () => { drag = false; el.style.cursor = 'grab'; if (m.k === 'rub') m.manual = true; _pfBtnTodas(); });
+    cont.appendChild(el);
+  });
+  _pfBtnTodas();
 }
-async function _pfCambiarPag(delta) { const n = _pf.pag + delta; if (n < 1 || n > _pf.nPag) return; _pf.pag = n; await _pfRenderPagina(); }
-function _pfToggleTodas(v) { _pf.todas = !!v; _pfPosicionarOverlays(); }
-function _pfFirmaAqui() {
-  const pg = _pf.pags[_pf.pag - 1]; const h = _pf.firma.w * _pf.aspect;
-  _pf.firma.page = _pf.pag; _pf.firma.x = Math.min(_pf.firma.x, pg.w - _pf.firma.w - 8); _pf.firma.y = Math.min(Math.max(8, _pf.firma.y), pg.h - h - 8);
-  _pfPosicionarOverlays();
+function _pfBtnTodas() { const b = document.getElementById('btn-pf-todas-pos'); if (b) b.style.display = _pf.marks.some(m => m.page === _pf.pag && m.k === 'rub') && _pf.nPag > 1 ? '' : 'none'; }
+async function _pfCambiarPag(d) { const n = _pf.pag + d; if (n < 1 || n > _pf.nPag) return; _pf.pag = n; await _pfRenderPagina(); }
+function _pfToggleTodas(v) { _pf.todas = !!v; if (v) _pfGenerarRubricas(); else _pf.marks = _pf.marks.filter(m => m.k !== 'rub'); _pfPintarMarcas(); }
+function _pfAnadir() {   // firma manual en la página que se está viendo
+  const pg = _pf.pags[_pf.pag - 1], w = Math.min(130, 60 / Math.max(0.1, _pf.aspect));
+  _pf.marks.push({ id: ++_pf.n + 2000, page: _pf.pag, k: 'firma', w, x: pg.w * 0.55, y: pg.h * 0.12, manual: true }); _pfPintarMarcas();
 }
-function _pfIniciarDrag() {
-  const wrap = document.getElementById('pf-canvas-wrap');
-  let activo = null, ox = 0, oy = 0;
-  const xy = e => { const t = e.touches ? e.touches[0] : e; const r = wrap.getBoundingClientRect(); return { x: t.clientX - r.left, y: t.clientY - r.top }; };
-  const ini = (tipo) => e => { e.preventDefault(); activo = tipo; const el = document.getElementById(tipo === 'f' ? 'pf-ov-firma' : 'pf-ov-rub'); const q = xy(e); ox = q.x - el.offsetLeft; oy = q.y - el.offsetTop; };
-  const mov = e => {
-    if (!activo) return; e.preventDefault();
-    const { pg, s } = _pfEscala(); const el = document.getElementById(activo === 'f' ? 'pf-ov-firma' : 'pf-ov-rub');
-    const q = xy(e); const left = Math.max(0, Math.min(wrap.clientWidth - el.offsetWidth, q.x - ox)); const top = Math.max(0, Math.min(wrap.clientHeight - el.offsetHeight, q.y - oy));
-    el.style.left = left + 'px'; el.style.top = top + 'px';
-    if (activo === 'f') { _pf.firma.x = left / s; _pf.firma.y = pg.h - top / s - el.offsetHeight / s; }
-    else { _pf.rub.fx = (left / s) / pg.w; _pf.rub.fy = (pg.h - top / s - el.offsetHeight / s) / pg.h; }
-  };
-  const fin = () => { activo = null; };
-  ['pf-ov-firma','pf-ov-rub'].forEach((id, k) => { const el = document.getElementById(id); el.addEventListener('mousedown', ini(k ? 'r' : 'f')); el.addEventListener('touchstart', ini(k ? 'r' : 'f'), { passive:false }); });
-  wrap.addEventListener('mousemove', mov); wrap.addEventListener('touchmove', mov, { passive:false });
-  wrap.addEventListener('mouseup', fin); wrap.addEventListener('touchend', fin); wrap.addEventListener('mouseleave', fin);
+function _pfAplicarATodas() {   // copia la posición de la rúbrica de esta hoja a todas las demás
+  const ref = _pf.marks.find(m => m.page === _pf.pag && m.k === 'rub'); if (!ref) return; const pgRef = _pf.pags[_pf.pag - 1];
+  _pf.rubPos = { fx: ref.x / pgRef.w, fy: ref.y / pgRef.h, fw: ref.w / pgRef.w };
+  _pf.marks = _pf.marks.filter(m => m.k !== 'rub'); _pf.todas = true; document.getElementById('pf-todas').checked = true; _pfGenerarRubricas(); _pfPintarMarcas();
 }
 
 async function _pfConfirmar() {
-  const btn = document.getElementById('btn-pf-firmar');
-  if (btn) { btn.disabled = true; btn.textContent = 'Firmando…'; }
+  const btn = document.getElementById('btn-pf-firmar'); if (btn) { btn.disabled = true; btn.textContent = 'Firmando…'; }
   try {
-    const { PDFDocument } = window.PDFLib;
-    const pdfDoc = await PDFDocument.load(_pf.pdfBytes);
+    if (!_pf.marks.length) throw new Error('No hay ninguna firma colocada');
+    const { PDFDocument } = window.PDFLib, pdfDoc = await PDFDocument.load(_pf.pdfBytes);
     const png = await pdfDoc.embedPng(Uint8Array.from(atob(_pf.sigImg.split(',')[1]), c => c.charCodeAt(0)));
     const n = pdfDoc.getPageCount();
-    for (let i = 1; i <= n; i++) {
-      const page = pdfDoc.getPage(i - 1); const W = page.getWidth(), H = page.getHeight();
-      const falta = !_pf.opts.paginasSin || _pf.opts.paginasSin.includes(i);   // en documentos parcialmente firmados, solo las hojas sin firma
-      if (i === _pf.firma.page) { if (falta) page.drawImage(png, { x: _pf.firma.x, y: _pf.firma.y, width: _pf.firma.w, height: _pf.firma.w * _pf.aspect }); }
-      else if (_pf.todas && falta) { const rw = _pf.rub.fw * W; page.drawImage(png, { x: _pf.rub.fx * W, y: _pf.rub.fy * H, width: rw, height: rw * _pf.aspect }); }
-    }
-    pdfDoc.setKeywords(['SMAPP-FIRMA', 'trabajador=' + (_pf.opts.idMon || currentUser.id), 'fecha=' + new Date().toISOString().slice(0,10), 'todas=' + (_pf.todas ? 1 : 0), 'paginas=' + n]);
-    const b64 = _pfB64(new Uint8Array(await pdfDoc.save()));
-    const o = _pf.opts;
+    _pf.marks.forEach(m => { const page = pdfDoc.getPage(m.page - 1); page.drawImage(png, { x: m.x, y: m.y, width: m.w, height: m.w * _pf.aspect }); });
+    const previo = (() => { try { return pdfDoc.getKeywords() || ''; } catch(_) { return ''; } })();
+    const marca = (_pf.rol === 'E' ? 'SMAPP-EMPRESA' : 'SMAPP-FIRMA') + ' fecha=' + new Date().toISOString().slice(0,10) + ' paginas=' + n + ' todas=' + (_pf.todas ? 1 : 0);
+    pdfDoc.setKeywords([previo, marca].filter(Boolean));
+    const b64 = _pfB64(new Uint8Array(await pdfDoc.save())), o = _pf.opts;
     if (o.tipo && o.idMon) {
-      const r = await (await fetch(GAS_URL, { method:'POST', body: JSON.stringify({ action:'SUBIR_DOC_PERSONAL', monitorId: String(o.idMon), tipo: o.tipo,
-        nombre: _pf.titulo + '.pdf', mime: 'application/pdf', b64, subidoPor: String(currentUser.id), validar: false,
-        firmaEstado: 'OK_APP', firmaDetalle: JSON.stringify({ pags: n, todas: !!_pf.todas, motivo: 'Firmado en la app' }) }) })).json();
+      const body = { action:'SUBIR_DOC_PERSONAL', monitorId: String(o.idMon), tipo: o.tipo, nombre: _pf.titulo + '.pdf', mime: 'application/pdf', b64, subidoPor: String(currentUser.id), validar: false,
+        estado: (_pf.rol === 'E' && o.trabajadorFalta) ? 'POR_FIRMAR' : '', firmaEstado: '', firmaDetalle: '' };
+      const r = await (await fetch(GAS_URL, { method:'POST', body: JSON.stringify(body) })).json();
       if (!r.ok) throw new Error(r.error || 'No se pudo guardar');
       await loadAllData(); closeModal();
-      showToast('Documento firmado y enviado. Queda pendiente de validación', 'success'); _refreshBadgeDocs(); documentacionSec();
+      showToast(_pf.rol === 'E' ? 'Firmado como empresa' + (o.trabajadorFalta ? ': el trabajador recibirá la solicitud de firma' : '') : 'Documento firmado y enviado. Queda pendiente de validación', 'success');
+      _refreshBadgeDocs(); documentacionSec();
+      if (typeof o.siguiente === 'function') setTimeout(o.siguiente, 400);
     } else {
       const d = await (await fetch(GAS_URL, { method:'POST', body: JSON.stringify({ action:'GUARDAR_PDF_FIRMADO_PERSONAL', pdfB64: b64, nombre: _pf.nombre || _pf.titulo }) })).json();
       if (!d.ok) throw new Error(d.error);
       closeModal(); showToast('PDF firmado guardado correctamente', 'success'); window.open(d.url, '_blank');
     }
-  } catch(e) {
-    showToast('Error al firmar: ' + e.message, 'error');
-    if (btn) { btn.disabled = false; btn.textContent = '✍️ Firmar documento'; }
-  }
+  } catch(e) { showToast('Error al firmar: ' + e.message, 'error'); if (btn) { btn.disabled = false; btn.textContent = '✍️ Aceptar y firmar'; } }
 }
 
 function documentacionSec() {
@@ -10828,10 +10823,10 @@ function _docSetTab(t) { _docTab = t; documentacionSec(); }
 
 const _DOCS_LAB = [
   { tipo:'DNI',           icono:'🪪', titulo:'DNI / NIE',                         desc:'Foto o PDF por las dos caras, en vigor.' },
-  { tipo:'CONTRATO',      icono:'📝', titulo:'Contrato laboral',                  desc:'Contrato firmado por las dos partes.', firma:true, todas:true },
+  { tipo:'CONTRATO',      icono:'📝', titulo:'Contrato laboral',                  desc:'Contrato firmado por las dos partes.', firma:true, firmantes:['T','E'], todas:true },
   { tipo:'COPIA_BASICA',  icono:'📑', titulo:'Copia básica del contrato',         desc:'Copia básica sellada (SEPE / Contrat@).' },
-  { tipo:'MODELO_145',    icono:'🧾', titulo:'Modelo 145',                        desc:'Comunicación de datos al pagador (IRPF), firmado y fechado.', firma:true, todas:false },
-  { tipo:'TRANSPARENCIA', icono:'📋', titulo:'Documento informativo de elementos esenciales del contrato', desc:'Documento de transparencia sobre tus condiciones de trabajo, firmado.', firma:true, todas:true },
+  { tipo:'MODELO_145',    icono:'🧾', titulo:'Modelo 145',                        desc:'Comunicación de datos al pagador (IRPF), firmado y fechado.', firma:true, firmantes:['T','E'], todas:false },
+  { tipo:'TRANSPARENCIA', icono:'📋', titulo:'Documento informativo de elementos esenciales del contrato', desc:'Documento de transparencia sobre tus condiciones de trabajo (lo firma la empresa).', firma:true, firmantes:['E'], todas:true },
 ];
 const _DOCS_ASESORIA_EMAIL = 'info@vgasesoria.es';
 
@@ -10966,11 +10961,30 @@ async function _docsSubirArchivo(idMon, tipo, file, validar, estado) {
 }
 function _docsFirmarTrab(idMon, tipo) {
   const d = _docVigente(idMon, tipo); if (!d || !d.ID_DRIVE) return;
-  const def = _DOCS_LAB.find(x => x.tipo === tipo);
-  let det = {}; try { det = JSON.parse(d.FIRMA_DETALLE || '{}'); } catch(_) {}
-  const o = { tipo, idMon: String(idMon), todas: det.todas !== undefined ? !!det.todas : !!def.todas };
-  if (d.FIRMA_ESTADO === 'PARCIAL' && Array.isArray(det.sin) && det.sin.length) o.paginasSin = det.sin;
+  const def = _DOCS_LAB.find(x => x.tipo === tipo), det = _docDetalleFirma(d);
+  const o = { tipo, idMon: String(idMon), rol: 'T', todas: det.todas !== undefined ? !!det.todas : !!def.todas };
+  if (d.FIRMA_ESTADO === 'PARCIAL' && det.partes?.T?.sin?.length) o.paginasSin = det.partes.T.sin;
+  // tras firmar uno, se abre el siguiente documento pendiente de este trabajador
+  o.siguiente = () => { const sig = (DB.docsPersonal||[]).filter(x => String(x.ID_MONITOR) === String(idMon) && x.ESTADO === 'POR_FIRMAR'); if (sig.length && confirm('¿Firmar ahora el siguiente documento? (' + (_DOCS_LAB.find(z => z.tipo === sig[0].TIPO)?.titulo || '') + ')')) _docsFirmarTrab(idMon, sig[0].TIPO); };
   modalFirmaPDF(d.ID_DRIVE, def.titulo, o);
+}
+// Firma de la empresa (administración): la misma firma guardada, colocada junto a «representante de la empresa»
+function _docsPorFirmarEmpresa() {
+  return (DB.docsPersonal||[]).filter(d => ['SUBIDO','VALIDADO','POR_FIRMAR'].includes(d.ESTADO) && _DOCS_LAB.find(x => x.tipo === d.TIPO)?.firmantes?.includes('E')
+    && /\.pdf$/i.test(d.ARCHIVO || '') && ['FALTA_EMPRESA','SIN_FIRMAR','PARCIAL'].includes(d.FIRMA_ESTADO) && _docDetalleFirma(d).partes?.E && _docDetalleFirma(d).partes.E.estado !== 'OK');
+}
+function _docsFirmarEmpresa(idMon, tipo, cola) {
+  const d = _docVigente(idMon, tipo); if (!d || !d.ID_DRIVE) return;
+  const def = _DOCS_LAB.find(x => x.tipo === tipo), det = _docDetalleFirma(d);
+  const o = { tipo, idMon: String(idMon), rol: 'E', todas: det.todas !== undefined ? !!det.todas : !!def.todas, trabajadorFalta: !!(det.partes?.T && det.partes.T.estado !== 'OK') };
+  if (det.partes?.E?.estado === 'PARCIAL' && det.partes.E.sin?.length) o.paginasSin = det.partes.E.sin;
+  const resto = (cola || []).filter(c => !(String(c.idMon) === String(idMon) && c.tipo === tipo));
+  if (resto.length) o.siguiente = () => { if (confirm('¿Firmar ahora el siguiente documento? (' + resto.length + ' pendientes)')) _docsFirmarEmpresa(resto[0].idMon, resto[0].tipo, resto); };
+  modalFirmaPDF(d.ID_DRIVE, def.titulo, o);
+}
+function _docsFirmarEmpresaTodos() {
+  const cola = _docsPorFirmarEmpresa().map(d => ({ idMon: d.ID_MONITOR, tipo: d.TIPO })); if (!cola.length) return;
+  _docsFirmarEmpresa(cola[0].idMon, cola[0].tipo, cola);
 }
 async function _docsSubirTrab(idMon, tipo, input) {
   const file = input.files && input.files[0]; if (!file) return;
@@ -11047,6 +11061,8 @@ function _docsFirmasCardHtml() {
     ${porPedir.length ? `<div style="margin-top:10px;padding:10px 12px;background:var(--amber-l,#fff7e0);border-radius:8px;font-size:13px">
         <strong>Falta firma en ${porPedir.length} documentos:</strong> ${Object.keys(porTrab).map(k => esc(k) + ' (' + porTrab[k].map(esc).join(', ') + ')').join(' · ')}
         <div style="margin-top:8px"><button class="btn btn-primary btn-sm" onclick="_docsSolicitarFirmas()">✍ Solicitar firma a los trabajadores</button></div></div>` : ''}
+    ${(() => { const pe = _docsPorFirmarEmpresa(); return pe.length ? `<div style="margin-top:10px;padding:10px 12px;background:#e8f0fe;border-radius:8px;font-size:13px"><strong>Pendientes de tu firma como empresa (${pe.length}):</strong> ${pe.map(d => esc((((DB.personal||[]).find(x => String(x.ID_MONITOR) === String(d.ID_MONITOR))||{}).NOMBRE||'') + ' · ' + (_DOCS_LAB.find(x => x.tipo === d.TIPO)?.titulo||d.TIPO))).join(' · ')}
+        <div style="margin-top:8px"><button class="btn btn-primary btn-sm" onclick="_docsFirmarEmpresaTodos()">✍ Firmar como empresa (${pe.length})</button> <span style="font-size:11px;color:var(--text3)">Usa tu firma guardada y propone el sitio en cada documento.</span></div></div>` : ''; })()}
   </div>`;
 }
 function isFamiliaRol(p) { return String(p.ROL||'').toUpperCase() === 'FAMILIA'; }
@@ -11056,7 +11072,8 @@ function isFamiliaRol(p) { return String(p.ROL||'').toUpperCase() === 'FAMILIA';
 function _docDetalleFirma(d) { try { return JSON.parse(d?.FIRMA_DETALLE || '{}'); } catch(_) { return {}; } }
 function _docsMotivoFirma(d) {
   const det = _docDetalleFirma(d);
-  if (d.FIRMA_ESTADO === 'PARCIAL' && det.sin?.length) return 'Falta tu firma en las páginas ' + det.sin.join(', ') + '.';
+  const sinT = det.partes?.T?.sin || det.sin;
+  if (d.FIRMA_ESTADO === 'PARCIAL' && sinT?.length) return 'Falta tu firma en las páginas ' + sinT.join(', ') + '.';
   if (d.FIRMA_ESTADO === 'SIN_FIRMAR') return 'El documento está sin firmar' + (det.todas ? ' (hay que firmar todas las páginas).' : '.');
   return 'La empresa te ha dejado este documento para que lo firmes.';
 }
@@ -11066,105 +11083,112 @@ const _FIRMA_CHIP = {
   OK_IMG:     ['var(--green)', '✍ firma detectada'],
   OK_MANUAL:  ['var(--green)', '✍ aceptado por administración'],
   PARCIAL:    ['var(--red)',   '✍ firma incompleta'],
+  FALTA_EMPRESA: ['var(--amber)', '✍ falta la firma de la empresa'],
   SIN_FIRMAR: ['var(--red)',   '✍ sin firmar'],
   ESCANEADO:  ['var(--amber)', '✍ escaneado: revisar a mano'],
   REVISAR:    ['var(--amber)', '✍ revisar a mano'],
 };
 
-// Analiza el PDF: firma digital, marca de la app o imágenes de firma atribuidas al trabajador.
-// Una imagen cuenta como firma del trabajador solo si está junto a su etiqueta («El/la Trabajador/a», «Firma del perceptor»…)
-// o, en las demás hojas, en la franja de rúbrica (margen izquierdo si el documento lo pide; si no, el pie).
-// Las imágenes pegadas a la etiqueta de la empresa, los logos y los códigos QR no cuentan.
-const _FIRMA_V = 3;
 function _normFirma(x) { return String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase(); }
-// Extrae los certificados de las firmas electrónicas (/Contents <hex>) y dice si alguno es del trabajador
+function _firmaCoincide(blob, ident) {
+  const toks = _normFirma(ident?.nombre).split(/\s+/).filter(t => t.length >= 3), nif = _normFirma(ident?.nif).replace(/\s+/g, '');
+  return (nif && blob.includes(nif)) || (toks.length >= 2 && toks.filter(t => blob.includes(t)).length >= Math.max(2, Math.ceil(toks.length * 0.6)));
+}
+// Firmas electrónicas del PDF (/Contents <hex>): ¿de quién es cada certificado?
 function _firmaElectronicas(raw, regla) {
-  const out = { n: 0, firmantes: [], delTrabajador: false };
-  const re = /\/Contents\s*<([0-9A-Fa-f]{200,})>/g; let m, blobs = [];
+  const out = { n: 0, firmantes: [], T: false, E: false };
+  const re = /\/Contents\s*<([0-9A-Fa-f]{200,})>/g; let m;
   while ((m = re.exec(raw))) {
     out.n++; const hex = m[1].replace(/(00)+$/, ''); const by = []; for (let i = 0; i + 1 < hex.length; i += 2) by.push(parseInt(hex.substr(i, 2), 16));
     for (let i = 0; i + 8 < by.length; i++) if (by[i] === 0x55 && by[i+1] === 4 && by[i+2] === 3 && (by[i+3] === 0x0c || by[i+3] === 0x13 || by[i+3] === 0x14 || by[i+3] === 0x1e)) {   // OID 2.5.4.3 (CN)
-      const len = by[i+4]; const str = by.slice(i + 5, i + 5 + len).filter(c => c > 0).map(c => String.fromCharCode(c)).join('').trim();
-      if (str && !out.firmantes.includes(str)) out.firmantes.push(str);
+      const str = by.slice(i + 5, i + 5 + by[i+4]).filter(c => c > 0).map(c => String.fromCharCode(c)).join('').trim(); if (str && !out.firmantes.includes(str)) out.firmantes.push(str);
     }
-    blobs.push(_normFirma(by.filter(c => c > 0 && c < 256).map(c => String.fromCharCode(c)).join('')));
+    const blob = _normFirma(by.filter(c => c > 0).map(c => String.fromCharCode(c)).join(''));
+    if (_firmaCoincide(blob, regla.trabajador)) out.T = true; if (_firmaCoincide(blob, regla.empresa)) out.E = true;
   }
-  const toks = _normFirma(regla.nombre).split(/\s+/).filter(t => t.length >= 3), nif = _normFirma(regla.nif).replace(/\s+/g, '');
-  out.delTrabajador = blobs.some(b => (nif && b.includes(nif)) || (toks.length >= 2 && toks.filter(t => b.includes(t)).length >= Math.max(2, Math.ceil(toks.length * 0.6))));
   return out;
 }
+
+// Analiza el PDF por partes (T = trabajador, E = empresa). Cada parte puede estar firmada con: la app (marca), un certificado
+// electrónico suyo, o imágenes de firma pegadas a su etiqueta / en la franja de rúbrica. Los sellos del organismo emisor, QR y
+// logos no cuentan.
+const _FIRMA_V = 4;
 async function _firmaAnalizarPDF(bytes, regla) {
   await _cargarLibsPDF();
-  const doc = await pdfjsLib.getDocument({ data: bytes.slice(0) }).promise;
-  const n = doc.numPages;
-  const det = { v: _FIRMA_V, pags: n, todas: !!regla.todas, sin: [], motivo: '', diag: [] };
-  try { const md = await doc.getMetadata(); if (/SMAPP-FIRMA/.test(String(md?.info?.Keywords || ''))) { det.motivo = 'Marca de firma de la app'; return { estado: 'OK_APP', det }; } } catch(_) {}
+  const req = regla.firmantes && regla.firmantes.length ? regla.firmantes : ['T'];
+  const doc = await pdfjsLib.getDocument({ data: bytes.slice(0) }).promise, n = doc.numPages;
+  const det = { v: _FIRMA_V, pags: n, todas: !!regla.todas, sin: [], motivo: '', diag: [], partes: {} };
+  req.forEach(k => det.partes[k] = { req: true, estado: 'FALTA', sin: [] });
+  let kw = ''; try { const md = await doc.getMetadata(); kw = String(md?.info?.Keywords || ''); } catch(_) {}
+  const marca = { T: /SMAPP-FIRMA/.test(kw), E: /SMAPP-EMPRESA/.test(kw) };
   let raw = ''; try { raw = new TextDecoder('latin1').decode(bytes); } catch(_) {}
-  // Firmas electrónicas del PDF: los formularios oficiales (SEPE, Ministerio…) vienen sellados por el organismo emisor.
-  // Solo cuenta como firma del trabajador si el certificado es suyo (nombre o NIF).
   const fe = _firmaElectronicas(raw, regla);
-  if (fe.n) {
-    det.firmantes = fe.firmantes.slice(0, 4);
-    if (fe.delTrabajador) { det.motivo = 'Firma electrónica del trabajador' + (fe.firmantes.length ? ' (' + fe.firmantes[0] + ')' : ''); return { estado: 'OK_DIGITAL', det }; }
-    det.sello = 'Sellado digitalmente por ' + (fe.firmantes.length ? fe.firmantes.join(' / ') : 'otra entidad') + ' (no por el trabajador)';
-  }
+  if (fe.n) { det.firmantes = fe.firmantes.slice(0, 4); if (!fe.T && !fe.E) det.sello = 'Sellado digitalmente por ' + (fe.firmantes.length ? fe.firmantes.join(' / ') : 'otra entidad') + ' (no por el trabajador ni la empresa)'; }
+  const viaApp = {}, viaDig = {};
+  req.forEach(k => { if (marca[k]) { det.partes[k].estado = 'OK'; viaApp[k] = true; } else if (fe[k]) { det.partes[k].estado = 'OK'; viaDig[k] = true; } });
 
   const OPS = pdfjsLib.OPS, mul = (m, k) => [m[0]*k[0]+m[2]*k[1], m[1]*k[0]+m[3]*k[1], m[0]*k[2]+m[2]*k[3], m[1]*k[2]+m[3]*k[3], m[0]*k[4]+m[2]*k[5]+m[4], m[1]*k[4]+m[3]*k[5]+m[5]];
-  const RE_TRAB = /(trabajador|trabajadora|perceptor|perceptora|interesad[oa]|empleado|empleada)/i;
-  const RE_OTRO = /(representante|empresa|empleador|empresario|menor|tutor)/i;
   const paginas = []; let textoTodo = '';
   for (let i = 1; i <= n; i++) {
-    const page = await doc.getPage(i), vp = page.getViewport({ scale: 1 }), W = vp.width, H = vp.height;
-    let items = [];
+    const page = await doc.getPage(i), vp = page.getViewport({ scale: 1 }); let items = [];
     try { const tc = await page.getTextContent(); items = tc.items.filter(t => t.str && t.str.trim()).map(t => ({ s: t.str.trim(), x: t.transform[4], y: t.transform[5], w: t.width || 0, h: Math.abs(t.height) || 10 })); } catch(_) {}
     textoTodo += ' ' + items.map(t => t.s).join(' ');
     const ops = await page.getOperatorList(); let ctm = [1,0,0,1,0,0]; const st = [], imgs = [];
     ops.fnArray.forEach((f, k) => {
       if (f === OPS.save) st.push(ctm.slice()); else if (f === OPS.restore) ctm = st.pop() || ctm; else if (f === OPS.transform) ctm = mul(ctm, ops.argsArray[k]);
       else if (f === OPS.paintImageXObject || f === OPS.paintInlineImageXObject || f === OPS.paintImageMaskXObject || f === OPS.paintJpegXObject) {
-        const w = Math.hypot(ctm[0], ctm[1]), h = Math.hypot(ctm[2], ctm[3]);
-        imgs.push({ w, h, cx: ctm[4] + (ctm[0] + ctm[2]) / 2, cy: ctm[5] + (ctm[1] + ctm[3]) / 2 });
+        imgs.push({ w: Math.hypot(ctm[0], ctm[1]), h: Math.hypot(ctm[2], ctm[3]), cx: ctm[4] + (ctm[0] + ctm[2]) / 2, cy: ctm[5] + (ctm[1] + ctm[3]) / 2 });
       }
     });
-    paginas.push({ W, H, items, imgs });
+    paginas.push({ W: vp.width, H: vp.height, items, imgs });
   }
   const escaneada = p => p.imgs.some(im => im.w > p.W * 0.8 && im.h > p.H * 0.6);
-  if (paginas.filter(escaneada).length >= Math.ceil(n / 2)) { det.motivo = 'PDF escaneado: no se puede comprobar la firma automáticamente'; return { estado: 'ESCANEADO', det }; }
-  const margenIzq = /margen\s+izquierdo/i.test(textoTodo);
+  if (paginas.filter(escaneada).length >= Math.ceil(n / 2) && req.some(k => det.partes[k].estado !== 'OK')) { det.motivo = 'PDF escaneado: no se puede comprobar la firma automáticamente'; return { estado: 'ESCANEADO', det }; }
+  const margenIzq = /margen\s+izquierdo/i.test(textoTodo); det.margen = margenIzq;
   if (margenIzq || /(r[uú]brica|firma|firmar|visar|inicial).{0,60}(todas|cada).{0,25}(p[aá]gina|hoja)|todas las (p[aá]ginas|hojas)/i.test(textoTodo)) det.todas = true;
-  det.margen = margenIzq;
+  if (n < 2) det.todas = false;
 
-  // ¿qué imágenes son candidatas a firma? (se descartan logos pequeños, fondos y cuadrados tipo QR)
   const esFirma = (im, p) => im.w >= 12 && im.w <= 340 && im.h >= 6 && im.h <= 170 && im.w * im.h < p.W * p.H * 0.12 && !(Math.abs(im.w / im.h - 1) < 0.25 && im.w < 110);
-  const anclas = paginas.map(p => p.items.filter(t => t.s.length <= 45 && (RE_TRAB.test(t.s) || RE_OTRO.test(t.s))).map(t => ({ trab: RE_TRAB.test(t.s) && !/empresa|representante/i.test(t.s), cx: t.x + t.w / 2, cy: t.y })));
-  const ult = anclas.map((a, i) => a.some(x => x.trab) ? i + 1 : 0).filter(Boolean).pop() || 0;   // última página con etiqueta del trabajador
-  const trabajadorAtribuida = (idx) => {
-    const p = paginas[idx], a = anclas[idx]; if (!a.some(x => x.trab)) return 0;
-    return p.imgs.filter(im => esFirma(im, p)).filter(im => {
-      let mejor = null, d0 = 1e9; a.forEach(x => { const d = Math.hypot(im.cx - x.cx, im.cy - x.cy); if (d < d0) { d0 = d; mejor = x; } });
-      return mejor && mejor.trab && d0 < 190;
-    }).length;
-  };
-  const rubrica = (idx) => { const p = paginas[idx]; return p.imgs.filter(im => esFirma(im, p) && im.w <= 130 && im.h <= 90 && (margenIzq ? im.cx < p.W * 0.16 : im.cy < p.H * 0.16)).length; };
-  det.diag = paginas.map((p, i) => 'p' + (i+1) + ':img' + p.imgs.length + '/firma' + p.imgs.filter(im => esFirma(im, p)).length + '/trab' + trabajadorAtribuida(i) + '/rub' + rubrica(i));
+  const anclas = paginas.map(p => _firmaAnclasPag(p.items).filter(a => a.y < p.H * 0.75));
+  let ult = 0; anclas.forEach((a, i) => { if (a.some(x => x.c === 'T' || x.c === 'E')) ult = i + 1; });
+  const atribuidas = (idx, clase) => { const p = paginas[idx], a = anclas[idx]; if (!a.some(x => x.c === clase)) return 0;
+    return p.imgs.filter(im => esFirma(im, p) && !(margenIzq && im.cx < p.W * 0.10)).filter(im => { let mejor = null, d0 = 1e9; a.forEach(x => { const d = Math.hypot(im.cx - x.cx, im.cy - x.y); if (d < d0) { d0 = d; mejor = x; } }); return mejor && mejor.c === clase && d0 < 200; }).length; };
+  const rubricas = idx => { const p = paginas[idx]; return p.imgs.filter(im => esFirma(im, p) && im.w <= 130 && im.h <= 90 && (margenIzq ? im.cx < p.W * 0.16 : im.cy < p.H * 0.16)).length; };
+  det.diag = paginas.map((p, i) => 'p' + (i+1) + ':img' + p.imgs.length + '/firma' + p.imgs.filter(im => esFirma(im, p)).length + '/T' + atribuidas(i, 'T') + '/E' + atribuidas(i, 'E') + '/rub' + rubricas(i) + '/anc' + anclas[i].map(a => a.c).join(''));
   det.firmaPag = ult;
-
-  const sello0 = det.sello ? ' · ' + det.sello : '';
-  if (!ult) {   // no se encuentra la etiqueta del trabajador
+  const pendientes = req.filter(k => det.partes[k].estado !== 'OK');
+  if (!ult) {
     const hay = paginas.some(p => p.imgs.some(im => esFirma(im, p)));
-    det.motivo = (hay ? 'No localizo dónde firma el trabajador: revisa a mano' : 'No se ha detectado ninguna firma') + sello0;
-    det.sin = det.todas ? paginas.map((_, i) => i + 1) : [n];
-    return { estado: hay ? 'REVISAR' : 'SIN_FIRMAR', det };
+    pendientes.forEach(k => { det.partes[k].estado = hay ? 'REVISAR' : 'FALTA'; det.partes[k].sin = det.todas ? paginas.map((_, i) => i + 1) : [n]; });
+  } else {
+    const firmantesPag = pendientes.filter(k => atribuidas(ult - 1, k) > 0);   // quién ha puesto ya su firma completa: a ellos se atribuyen las rúbricas
+    pendientes.forEach(k => {
+      const previas = req.filter(x => viaApp[x]).length;   // las rúbricas de quien firmó en la app no cuentan para el otro
+      const sin = [], necesarias = previas + Math.max(1, firmantesPag.includes(k) ? firmantesPag.length : pendientes.length);
+      for (let i = 1; i <= n; i++) {
+        const esFirmaPag = i === ult; let ok;
+        if (esFirmaPag) ok = atribuidas(i - 1, k) > 0 && (!(det.todas && margenIzq) || rubricas(i - 1) >= necesarias);
+        else if (!det.todas) continue;
+        else ok = rubricas(i - 1) >= necesarias || atribuidas(i - 1, k) > 0;
+        if (!ok) sin.push(i);
+      }
+      const requeridas = det.todas ? n : 1;
+      det.partes[k].sin = sin; det.partes[k].estado = sin.length === 0 ? 'OK' : (sin.length < requeridas ? 'PARCIAL' : 'FALTA');
+    });
   }
-  const requeridas = det.todas ? paginas.map((_, i) => i + 1) : [ult];
-  const ok = i => i === ult ? (trabajadorAtribuida(i - 1) > 0 || (det.todas && rubrica(i - 1) > 0)) : (rubrica(i - 1) > 0 || trabajadorAtribuida(i - 1) > 0);
-  const sin = requeridas.filter(i => !ok(i)); det.sin = sin;
-  const sello = det.sello ? ' · ' + det.sello : '';
-  if (!sin.length) { det.motivo = det.todas ? 'Firma del trabajador en todas las páginas' : 'Firma del trabajador en la página ' + ult; return { estado: 'OK_IMG', det }; }
-  if (sin.length < requeridas.length) { det.motivo = 'Faltan páginas por firmar: ' + sin.join(', ') + sello; return { estado: 'PARCIAL', det }; }
-  det.motivo = 'No se ha detectado la firma del trabajador' + sello; return { estado: 'SIN_FIRMAR', det };
+  const nombreParte = { T: 'Trabajador', E: 'Empresa' }, txt = { OK: 'firmado', PARCIAL: 'firma incompleta', FALTA: 'sin firmar', REVISAR: 'a revisar' };
+  det.motivo = req.map(k => nombreParte[k] + ': ' + (det.partes[k].estado === 'OK' ? (viaApp[k] ? 'firmado en la app' : viaDig[k] ? 'firma electrónica' : 'firmado') : txt[det.partes[k].estado] + (det.partes[k].sin.length && det.partes[k].estado === 'PARCIAL' ? ' (faltan las páginas ' + det.partes[k].sin.join(', ') + ')' : ''))).join(' · ') + (det.sello ? ' · ' + det.sello : '');
+  if (det.partes.T) det.sin = det.partes.T.sin;
+  const todasOk = req.every(k => det.partes[k].estado === 'OK');
+  if (todasOk) return { estado: req.every(k => viaApp[k]) ? 'OK_APP' : req.every(k => viaDig[k]) ? 'OK_DIGITAL' : 'OK_IMG', det };
+  if (det.partes.T && det.partes.T.estado !== 'OK') return { estado: det.partes.T.estado === 'PARCIAL' ? 'PARCIAL' : det.partes.T.estado === 'REVISAR' ? 'REVISAR' : 'SIN_FIRMAR', det };
+  return { estado: det.partes.E.estado === 'REVISAR' ? 'REVISAR' : 'FALTA_EMPRESA', det };
 }
 
+function _docsEmpresaFirmante() {
+  const a = (DB.personal||[]).find(x => String(x.ROL||'').toUpperCase() === 'ADMIN' && x.DNI) || (DB.personal||[]).find(x => String(x.ROL||'').toUpperCase() === 'ADMIN') || {};
+  return { nombre: [a.NOMBRE, a.APELLIDOS].filter(Boolean).join(' ') || 'ANTONIO SAMUEL MARTIN RIVERA', nif: a.DNI || '[NIF retirado]' };
+}
 function _docsPendientesAnalisis(forzar) {
   return (DB.docsPersonal||[]).filter(d => {
     const def = _DOCS_LAB.find(x => x.tipo === d.TIPO);
@@ -11186,7 +11210,7 @@ async function _docsAnalizarFirmas(forzar, silencioso) {
         if (!r.ok) throw new Error(r.error);
         const raw = atob(r.b64), bytes = new Uint8Array(raw.length); for (let k = 0; k < raw.length; k++) bytes[k] = raw.charCodeAt(k);
         const per = (DB.personal||[]).find(x => String(x.ID_MONITOR) === String(d.ID_MONITOR)) || {};
-        res = await _firmaAnalizarPDF(bytes, { todas: !!def.todas, nombre: [per.NOMBRE, per.APELLIDOS].filter(Boolean).join(' '), nif: per.DNI || '' });
+        res = await _firmaAnalizarPDF(bytes, { todas: !!def.todas, firmantes: def.firmantes, trabajador: { nombre: [per.NOMBRE, per.APELLIDOS].filter(Boolean).join(' '), nif: per.DNI || '' }, empresa: _docsEmpresaFirmante() });
       }
       await writeToSheet('DOCS_PERSONAL', { FIRMA_ESTADO: res.estado, FIRMA_DETALLE: JSON.stringify(res.det), FIRMA_ANALIZADO: hoy }, d.ID);
       d.FIRMA_ESTADO = res.estado; d.FIRMA_DETALLE = JSON.stringify(res.det); hechos++;
@@ -11196,7 +11220,7 @@ async function _docsAnalizarFirmas(forzar, silencioso) {
   return hechos;
 }
 function _docsPorSolicitarFirma() {
-  return (DB.docsPersonal||[]).filter(d => (d.ESTADO === 'SUBIDO' || d.ESTADO === 'VALIDADO') && (d.FIRMA_ESTADO === 'SIN_FIRMAR' || d.FIRMA_ESTADO === 'PARCIAL'));
+  return (DB.docsPersonal||[]).filter(d => (d.ESTADO === 'SUBIDO' || d.ESTADO === 'VALIDADO') && (d.FIRMA_ESTADO === 'SIN_FIRMAR' || d.FIRMA_ESTADO === 'PARCIAL') && _DOCS_LAB.find(x => x.tipo === d.TIPO)?.firmantes?.includes('T'));
 }
 async function _docsSolicitarFirmas() {
   const lista = _docsPorSolicitarFirma(); if (!lista.length) return;
@@ -11269,7 +11293,8 @@ function modalDocPersonal(idMon, tipo) {
      ${doc && def.firma && doc.FIRMA_ESTADO ? `<div style="font-size:12px;margin-bottom:10px;padding:8px 10px;background:var(--bg2);border-radius:6px"><strong style="color:${(_FIRMA_CHIP[doc.FIRMA_ESTADO]||['inherit'])[0]}">${(_FIRMA_CHIP[doc.FIRMA_ESTADO]||['', doc.FIRMA_ESTADO])[1]}</strong>
         ${_docDetalleFirma(doc).motivo ? '<br><span style="color:var(--text3)">' + esc(_docDetalleFirma(doc).motivo) + '</span>' : ''}
         <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">
-          ${est!=='POR_FIRMAR' && est!=='NO_APLICA' ? `<button class="btn btn-sm btn-secondary" onclick="_docsPedirFirma('${esc(String(idMon))}','${tipo}')">✍ Pedir firma al trabajador</button>` : ''}
+          ${def.firmantes?.includes('E') && /\.pdf$/i.test(doc.ARCHIVO||'') && est!=='NO_APLICA' ? `<button class="btn btn-sm btn-primary" onclick="closeModal();_docsFirmarEmpresa('${esc(String(idMon))}','${tipo}')">✍ Firmar como empresa</button>` : ''}
+          ${def.firmantes?.includes('T') && est!=='POR_FIRMAR' && est!=='NO_APLICA' ? `<button class="btn btn-sm btn-secondary" onclick="_docsPedirFirma('${esc(String(idMon))}','${tipo}')">✍ Pedir firma al trabajador</button>` : ''}
           ${!['OK_APP','OK_DIGITAL','OK_IMG','OK_MANUAL'].includes(doc.FIRMA_ESTADO) && est!=='NO_APLICA' ? `<button class="btn btn-sm btn-secondary" onclick="_docsAceptarSinFirma('${esc(String(idMon))}','${tipo}')">Aceptar tal cual (ya está firmado)</button>` : ''}</div></div>` : ''}
      ${est==='NO_APLICA' && doc?.NOTAS ? `<div style="font-size:12px;color:var(--text3);margin-bottom:8px">Motivo: ${esc(doc.NOTAS)}</div>` : ''}
      <div style="margin-bottom:12px"><label class="btn btn-sm btn-secondary" style="cursor:pointer;margin:0">⬆ Subir / reemplazar archivo (queda validado)

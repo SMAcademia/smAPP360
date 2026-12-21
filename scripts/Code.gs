@@ -115,6 +115,10 @@ function doPost(e) {
       result = importarFacturasHistoricas_(body.filas || []);
     } else if (action === 'SUBIR_DOC_PERSONAL') {
       result = subirDocPersonal_(body);
+    } else if (action === 'GUARDAR_FIRMA') {
+      result = guardarFirma_(body);
+    } else if (action === 'OBTENER_FIRMA') {
+      result = obtenerFirma_(body);
     } else if (action === 'ESCANEAR_DOCS_PERSONAL') {
       result = escanearDocsPersonal_();
     } else if (action === 'ENVIAR_DOCS_LABORALES_ASESORIA') {
@@ -1584,6 +1588,35 @@ function escanearDocsPersonal_() {
   } catch (e) {
     return { ok: false, error: e.toString() };
   }
+}
+
+
+// ---------------------------------------------------------------------------
+//  Firma manuscrita guardada de cada persona (FIRMAS_GUARDADAS): se dibuja una vez y se reutiliza en
+//  todos los documentos y dispositivos. No forma parte de GET_ALL (no se reparte a todos los usuarios).
+// ---------------------------------------------------------------------------
+function guardarFirma_(body) {
+  try {
+    var id = String(body.monitorId || ''); var img = String(body.img || '');
+    if (!id) return { ok: false, error: 'Falta el trabajador' };
+    if (img.length > 48000) return { ok: false, error: 'La firma es demasiado grande' };
+    if (img && img.indexOf('data:image/png;base64,') !== 0) return { ok: false, error: 'Formato de firma no válido' };
+    var sh = ss_().getSheetByName('FIRMAS_GUARDADAS'); if (!sh) return { ok: false, error: 'Falta la hoja FIRMAS_GUARDADAS' };
+    var hoy = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+    var ids = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues() : [];
+    for (var i = 0; i < ids.length; i++) if (String(ids[i][0]) === id) { sh.getRange(i + 2, 2, 1, 2).setValues([[img, hoy]]); return { ok: true }; }
+    sh.getRange(sh.getLastRow() + 1, 1, 1, 3).setValues([[id, img, hoy]]);
+    return { ok: true };
+  } catch (e) { return { ok: false, error: e.toString() }; }
+}
+function obtenerFirma_(body) {
+  try {
+    var id = String(body.monitorId || ''); var sh = ss_().getSheetByName('FIRMAS_GUARDADAS');
+    if (!id || !sh || sh.getLastRow() < 2) return { ok: true, img: '' };
+    var v = sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues();
+    for (var i = 0; i < v.length; i++) if (String(v[i][0]) === id) return { ok: true, img: String(v[i][1] || '') };
+    return { ok: true, img: '' };
+  } catch (e) { return { ok: false, error: e.toString() }; }
 }
 
 // body: { email, incluirZip, enlacePublico }. Solo se envía si TODOS los trabajadores están completos.

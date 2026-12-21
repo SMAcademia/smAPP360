@@ -26,6 +26,7 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 - Hojas nuevas: `DOCS_PERSONAL`; columna `PERSONAL.REQUIERE_DOCS` (vacía = según rol). Archivos en Drive `SM Academia / Documentación laboral / <trabajador>` **sin enlace público**.
 - GAS: `SUBIR_DOC_PERSONAL` y `ENVIAR_DOCS_LABORALES_ASESORIA` (carpeta + índice + email; rechaza el envío si falta algo o está sin validar). Requiere redeploy.
 
+- **Firmas por parte (trabajador T / empresa E)** según los modelos oficiales: contrato T+E, modelo 145 T+E (perceptor / sello empresa), documento informativo solo E; copia básica sin firma. «Todas las hojas en el margen izquierdo» se detecta del propio PDF. Firma guardada por persona en la hoja `FIRMAS_GUARDADAS` (GAS `GUARDAR_FIRMA`/`OBTENER_FIRMA`, no va en GET_ALL). Firma manual: añadir/quitar marcas por hoja. Requiere redeploy de GAS.
 - **Firma asistida de PDF** (`modalFirmaPDF`): lee el PDF con pdf.js, propone la firma superpuesta junto a «Firma del trabajador»/«Fdo.», rúbrica en todas las páginas si el documento lo pide (o el título lo sugiere), firma en PNG transparente y opción de guardarla en el dispositivo. Nuevo estado `POR_FIRMAR` en `DOCS_PERSONAL` (admin sube el PDF, el trabajador lo firma en la app).
 
 **Pendiente**
