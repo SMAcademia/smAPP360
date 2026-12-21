@@ -10606,14 +10606,17 @@ async function _pfConfirmar() {
     const n = pdfDoc.getPageCount();
     for (let i = 1; i <= n; i++) {
       const page = pdfDoc.getPage(i - 1); const W = page.getWidth(), H = page.getHeight();
-      if (i === _pf.firma.page) page.drawImage(png, { x: _pf.firma.x, y: _pf.firma.y, width: _pf.firma.w, height: _pf.firma.w * _pf.aspect });
-      else if (_pf.todas) { const rw = _pf.rub.fw * W; page.drawImage(png, { x: _pf.rub.fx * W, y: _pf.rub.fy * H, width: rw, height: rw * _pf.aspect }); }
+      const falta = !_pf.opts.paginasSin || _pf.opts.paginasSin.includes(i);   // en documentos parcialmente firmados, solo las hojas sin firma
+      if (i === _pf.firma.page) { if (falta) page.drawImage(png, { x: _pf.firma.x, y: _pf.firma.y, width: _pf.firma.w, height: _pf.firma.w * _pf.aspect }); }
+      else if (_pf.todas && falta) { const rw = _pf.rub.fw * W; page.drawImage(png, { x: _pf.rub.fx * W, y: _pf.rub.fy * H, width: rw, height: rw * _pf.aspect }); }
     }
+    pdfDoc.setKeywords(['SMAPP-FIRMA', 'trabajador=' + (_pf.opts.idMon || currentUser.id), 'fecha=' + new Date().toISOString().slice(0,10), 'todas=' + (_pf.todas ? 1 : 0), 'paginas=' + n]);
     const b64 = _pfB64(new Uint8Array(await pdfDoc.save()));
     const o = _pf.opts;
     if (o.tipo && o.idMon) {
       const r = await (await fetch(GAS_URL, { method:'POST', body: JSON.stringify({ action:'SUBIR_DOC_PERSONAL', monitorId: String(o.idMon), tipo: o.tipo,
-        nombre: _pf.titulo + '.pdf', mime: 'application/pdf', b64, subidoPor: String(currentUser.id), validar: false }) })).json();
+        nombre: _pf.titulo + '.pdf', mime: 'application/pdf', b64, subidoPor: String(currentUser.id), validar: false,
+        firmaEstado: 'OK_APP', firmaDetalle: JSON.stringify({ pags: n, todas: !!_pf.todas, motivo: 'Firmado en la app' }) }) })).json();
       if (!r.ok) throw new Error(r.error || 'No se pudo guardar');
       await loadAllData(); closeModal();
       showToast('Documento firmado y enviado. Queda pendiente de validación', 'success'); _refreshBadgeDocs(); documentacionSec();
@@ -10818,10 +10821,10 @@ function _docSetTab(t) { _docTab = t; documentacionSec(); }
 
 const _DOCS_LAB = [
   { tipo:'DNI',           icono:'🪪', titulo:'DNI / NIE',                         desc:'Foto o PDF por las dos caras, en vigor.' },
-  { tipo:'CONTRATO',      icono:'📝', titulo:'Contrato laboral',                  desc:'Contrato firmado por las dos partes.' },
+  { tipo:'CONTRATO',      icono:'📝', titulo:'Contrato laboral',                  desc:'Contrato firmado por las dos partes.', firma:true, todas:true },
   { tipo:'COPIA_BASICA',  icono:'📑', titulo:'Copia básica del contrato',         desc:'Copia básica sellada (SEPE / Contrat@).' },
-  { tipo:'MODELO_145',    icono:'🧾', titulo:'Modelo 145',                        desc:'Comunicación de datos al pagador (IRPF), firmado y fechado.' },
-  { tipo:'TRANSPARENCIA', icono:'📋', titulo:'Documento informativo de elementos esenciales del contrato', desc:'Documento de transparencia sobre tus condiciones de trabajo, firmado.' },
+  { tipo:'MODELO_145',    icono:'🧾', titulo:'Modelo 145',                        desc:'Comunicación de datos al pagador (IRPF), firmado y fechado.', firma:true, todas:false },
+  { tipo:'TRANSPARENCIA', icono:'📋', titulo:'Documento informativo de elementos esenciales del contrato', desc:'Documento de transparencia sobre tus condiciones de trabajo, firmado.', firma:true, todas:true },
 ];
 const _DOCS_ASESORIA_EMAIL = 'info@vgasesoria.es';
 
@@ -10905,7 +10908,7 @@ function _docsChecklistTrabHtml() {
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><strong style="font-size:14px">${esc(def.titulo)}</strong><span class="badge ${bc}" style="font-size:11px">${bt}</span></div>
         <div style="font-size:12px;color:var(--text3);margin-top:2px">${esc(def.desc)}</div>
         ${estado==='RECHAZADO' && doc?.NOTAS ? `<div style="font-size:12px;color:var(--red);margin-top:4px">Motivo: ${esc(doc.NOTAS)}</div>` : ''}
-        ${estado==='POR_FIRMAR' ? `<div style="font-size:12px;color:var(--amber);margin-top:4px">La empresa te ha dejado este documento para que lo firmes. <a href="${esc(doc.URL)}" target="_blank" rel="noopener">Leerlo</a></div>` : ''}
+        ${estado==='POR_FIRMAR' ? `<div style="font-size:12px;color:var(--amber);margin-top:4px">${esc(_docsMotivoFirma(doc))} <a href="${esc(doc.URL)}" target="_blank" rel="noopener">Leerlo</a></div>` : ''}
         ${doc && estado!=='FALTA' && estado!=='NO_APLICA' ? `<div style="font-size:11px;color:var(--text3);margin-top:2px">Subido el ${esc(fmtFecha(doc.FECHA_SUBIDA))}</div>` : ''}
       </div>
       <div style="flex-shrink:0">${subir}</div>
@@ -10957,7 +10960,10 @@ async function _docsSubirArchivo(idMon, tipo, file, validar, estado) {
 function _docsFirmarTrab(idMon, tipo) {
   const d = _docVigente(idMon, tipo); if (!d || !d.ID_DRIVE) return;
   const def = _DOCS_LAB.find(x => x.tipo === tipo);
-  modalFirmaPDF(d.ID_DRIVE, def.titulo, { tipo, idMon: String(idMon), todas: tipo !== 'MODELO_145' });
+  let det = {}; try { det = JSON.parse(d.FIRMA_DETALLE || '{}'); } catch(_) {}
+  const o = { tipo, idMon: String(idMon), todas: det.todas !== undefined ? !!det.todas : !!def.todas };
+  if (d.FIRMA_ESTADO === 'PARCIAL' && Array.isArray(det.sin) && det.sin.length) o.paginasSin = det.sin;
+  modalFirmaPDF(d.ID_DRIVE, def.titulo, o);
 }
 async function _docsSubirTrab(idMon, tipo, input) {
   const file = input.files && input.files[0]; if (!file) return;
@@ -10978,7 +10984,8 @@ function _docsMatrizAdminHtml() {
     const est = _docEstado(t.ID_MONITOR, def.tipo);
     const ico = { FALTA:'✗', SUBIDO:'⏳', VALIDADO:'✓', RECHAZADO:'⚠', NO_APLICA:'—', POR_FIRMAR:'✍' }[est];
     const col = { FALTA:'var(--red)', SUBIDO:'var(--amber)', VALIDADO:'var(--green)', RECHAZADO:'var(--red)', NO_APLICA:'var(--text3)', POR_FIRMAR:'var(--amber)' }[est];
-    return `<td style="text-align:center"><button class="btn btn-sm btn-secondary" style="min-width:38px;font-weight:700;color:${col}" title="${esc(def.titulo)}: ${est}" onclick="modalDocPersonal('${esc(String(t.ID_MONITOR))}','${def.tipo}')">${ico}</button></td>`;
+    const dd = _docVigente(t.ID_MONITOR, def.tipo), fc = dd && def.firma ? _FIRMA_CHIP[dd.FIRMA_ESTADO] : null;
+    return `<td style="text-align:center"><button class="btn btn-sm btn-secondary" style="min-width:38px;font-weight:700;color:${col}" title="${esc(def.titulo)}: ${est}${fc ? ' · ' + fc[1] : ''}" onclick="modalDocPersonal('${esc(String(t.ID_MONITOR))}','${def.tipo}')">${ico}</button>${fc ? `<div style="font-size:10px;color:${fc[0]};line-height:1.1;margin-top:2px">${fc[1].replace('✍ ','')}</div>` : ''}</td>`;
   };
   const filas = estados.map(({t, e}) => `<tr>
       <td><strong>${esc(t.NOMBRE)} ${esc(t.APELLIDOS||'')}</strong><div style="font-size:11px;color:var(--text3)">${esc(t.ROL||'')}</div></td>
@@ -11001,6 +11008,7 @@ function _docsMatrizAdminHtml() {
       ${todoOk ? '<div style="font-size:12px;color:var(--green);margin-top:8px">✓ Todo completo: ya se puede enviar.</div>'
                : `<div style="font-size:12px;color:var(--amber);margin-top:8px">Se habilitará cuando todos estén completos y validados. Faltan ${faltanTotal} documentos${faltanLista.length ? ' · ' + esc(faltanLista.join(' · ')) : ''}.</div>`}
     </div>
+    ${_docsFirmasCardHtml()}
     <div class="card" style="padding:0;margin-bottom:16px">
       <div style="padding:12px 20px 4px"><div class="card-title">Documentación por trabajador/a</div>
         <div style="font-size:11px;color:var(--text3);margin:2px 0 8px">${_DOCS_LAB.map(d => d.icono+' '+d.titulo).join(' · ')}<br>✓ validado · ⏳ subido por el trabajador, pendiente de validar · ✗ falta · ⚠ rechazado · — no aplica. Pulsa una celda para ver, subir, validar o rechazar.</div></div>
@@ -11011,7 +11019,146 @@ function _docsMatrizAdminHtml() {
     ${otros.length ? `<details style="margin-bottom:16px"><summary style="cursor:pointer;font-size:12px;color:var(--text3)">Personas a las que no se exige documentación (${otros.length})</summary>
       <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">${otros.map(p => `<button class="btn btn-sm btn-secondary" onclick="_docsExcluir('${esc(String(p.ID_MONITOR))}','SÍ')">+ ${esc(p.NOMBRE)} ${esc(p.APELLIDOS||'')} (${esc(p.ROL||'')})</button>`).join('')}</div></details>` : ''}`;
 }
+function _docsFirmasCardHtml() {
+  const conFirma = (DB.docsPersonal||[]).filter(d => d.ESTADO !== 'REEMPLAZADO' && _DOCS_LAB.find(x => x.tipo === d.TIPO)?.firma);
+  const sinAnalizar = _docsPendientesAnalisis(false).length, porPedir = _docsPorSolicitarFirma();
+  const ya = conFirma.filter(d => ['OK_APP','OK_DIGITAL','OK_IMG','OK_MANUAL'].includes(d.FIRMA_ESTADO)).length;
+  const pedidas = conFirma.filter(d => d.ESTADO === 'POR_FIRMAR').length;
+  const dudas = conFirma.filter(d => ['ESCANEADO','REVISAR'].includes(d.FIRMA_ESTADO)).length;
+  if (!conFirma.length) return '';
+  const porTrab = {}; porPedir.forEach(d => { const p = (DB.personal||[]).find(x => String(x.ID_MONITOR) === String(d.ID_MONITOR)); const k = p ? p.NOMBRE : d.ID_MONITOR; (porTrab[k] = porTrab[k] || []).push((_DOCS_LAB.find(x => x.tipo === d.TIPO)?.titulo || d.TIPO) + (d.FIRMA_ESTADO === 'PARCIAL' ? ' (incompleta)' : '')); });
+  return `<div class="card" style="padding:16px 20px;margin-bottom:16px">
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+      <div><div class="card-title" style="margin:0">Firmas de los documentos</div>
+        <div style="font-size:12px;color:var(--text3);margin-top:2px">La app lee cada contrato, modelo 145 y documento informativo y comprueba que esté firmado (en todas las páginas si la regla lo exige).</div></div>
+      <button class="btn btn-sm btn-secondary" style="margin-left:auto" onclick="_docsAnalizarFirmas(true)">🔎 Volver a analizar</button>
+    </div>
+    <div id="docs-firmas-prog" style="font-size:12px;color:var(--text3);margin-top:6px">${sinAnalizar ? sinAnalizar + ' documentos pendientes de leer' : ''}</div>
+    <div style="display:flex;gap:16px;flex-wrap:wrap;font-size:13px;margin-top:8px">
+      <span style="color:var(--green)">✓ ${ya} firmados</span><span style="color:var(--red)">✗ ${porPedir.length} sin firmar o incompletos</span>
+      <span style="color:var(--amber)">✍ ${pedidas} esperando la firma del trabajador</span>${dudas ? `<span style="color:var(--amber)">? ${dudas} a revisar a mano</span>` : ''}</div>
+    ${porPedir.length ? `<div style="margin-top:10px;padding:10px 12px;background:var(--amber-l,#fff7e0);border-radius:8px;font-size:13px">
+        <strong>Falta firma en ${porPedir.length} documentos:</strong> ${Object.keys(porTrab).map(k => esc(k) + ' (' + porTrab[k].map(esc).join(', ') + ')').join(' · ')}
+        <div style="margin-top:8px"><button class="btn btn-primary btn-sm" onclick="_docsSolicitarFirmas()">✍ Solicitar firma a los trabajadores</button></div></div>` : ''}
+  </div>`;
+}
 function isFamiliaRol(p) { return String(p.ROL||'').toUpperCase() === 'FAMILIA'; }
+
+
+// ── Lectura de firmas: ¿el documento está firmado? ¿en todas las páginas si la regla lo exige? ──
+function _docDetalleFirma(d) { try { return JSON.parse(d?.FIRMA_DETALLE || '{}'); } catch(_) { return {}; } }
+function _docsMotivoFirma(d) {
+  const det = _docDetalleFirma(d);
+  if (d.FIRMA_ESTADO === 'PARCIAL' && det.sin?.length) return 'Falta tu firma en las páginas ' + det.sin.join(', ') + '.';
+  if (d.FIRMA_ESTADO === 'SIN_FIRMAR') return 'El documento está sin firmar' + (det.todas ? ' (hay que firmar todas las páginas).' : '.');
+  return 'La empresa te ha dejado este documento para que lo firmes.';
+}
+const _FIRMA_CHIP = {
+  OK_APP:     ['var(--green)', '✍ firmado en la app'],
+  OK_DIGITAL: ['var(--green)', '✍ firma digital'],
+  OK_IMG:     ['var(--green)', '✍ firmado'],
+  OK_MANUAL:  ['var(--green)', '✍ aceptado por administración'],
+  PARCIAL:    ['var(--red)',   '✍ firma incompleta'],
+  SIN_FIRMAR: ['var(--red)',   '✍ sin firmar'],
+  ESCANEADO:  ['var(--amber)', '✍ escaneado: revisar a mano'],
+  REVISAR:    ['var(--amber)', '✍ revisar a mano'],
+};
+
+// Analiza el PDF: firma digital, marca de la app o imágenes de firma por página (ignora logos de cabecera/pie repetidos)
+async function _firmaAnalizarPDF(bytes, regla) {
+  await _cargarLibsPDF();
+  const todas0 = !!regla.todas;
+  const doc = await pdfjsLib.getDocument({ data: bytes.slice(0) }).promise;
+  const n = doc.numPages;
+  const det = { pags: n, todas: todas0, sin: [], motivo: '' };
+  try { const md = await doc.getMetadata(); if (/SMAPP-FIRMA/.test(String(md?.info?.Keywords || ''))) { det.motivo = 'Marca de firma de la app'; return { estado: 'OK_APP', det }; } } catch(_) {}
+  let txt = ''; try { txt = new TextDecoder('latin1').decode(bytes); } catch(_) {}
+  if (/\/ByteRange\s*\[/.test(txt) && /\/Type\s*\/Sig\b|\/FT\s*\/Sig\b|\/SubFilter\s*\/(adbe|ETSI)/.test(txt)) { det.motivo = 'Firma digital certificada'; return { estado: 'OK_DIGITAL', det }; }
+
+  const OPS = pdfjsLib.OPS, mul = (m, k) => [m[0]*k[0]+m[2]*k[1], m[1]*k[0]+m[3]*k[1], m[0]*k[2]+m[2]*k[3], m[1]*k[2]+m[3]*k[3], m[0]*k[4]+m[2]*k[5]+m[4], m[1]*k[4]+m[3]*k[5]+m[5]];
+  const paginas = []; let textoTodo = '';
+  for (let i = 1; i <= n; i++) {
+    const page = await doc.getPage(i), vp = page.getViewport({ scale: 1 }), W = vp.width, H = vp.height;
+    try { const tc = await page.getTextContent(); textoTodo += ' ' + tc.items.map(t => t.str).join(' '); } catch(_) {}
+    const ops = await page.getOperatorList(); let ctm = [1,0,0,1,0,0]; const st = [], imgs = [];
+    ops.fnArray.forEach((f, k) => {
+      if (f === OPS.save) st.push(ctm.slice());
+      else if (f === OPS.restore) ctm = st.pop() || ctm;
+      else if (f === OPS.transform) ctm = mul(ctm, ops.argsArray[k]);
+      else if (f === OPS.paintImageXObject || f === OPS.paintInlineImageXObject || f === OPS.paintImageMaskXObject || f === OPS.paintJpegXObject) {
+        const w = Math.hypot(ctm[0], ctm[1]), h = Math.hypot(ctm[2], ctm[3]);
+        imgs.push({ w, h, x: ctm[4], y: Math.min(ctm[5], ctm[5] + ctm[3]), yc: ctm[5] + ctm[3] / 2 });
+      }
+    });
+    paginas.push({ W, H, imgs });
+  }
+  const escaneada = p => p.imgs.some(im => im.w > p.W * 0.8 && im.h > p.H * 0.6);
+  if (paginas.filter(escaneada).length >= Math.ceil(n / 2)) { det.motivo = 'PDF escaneado: no se puede comprobar la firma automáticamente'; return { estado: 'ESCANEADO', det }; }
+  if (/(r[uú]brica|firma|firmar|visar|inicial).{0,60}(todas|cada).{0,25}(p[aá]gina|hoja)|todas las (p[aá]ginas|hojas)/i.test(textoTodo)) det.todas = true;
+
+  const clave = im => Math.round(im.w) + 'x' + Math.round(im.h) + '@' + Math.round(im.x) + ',' + Math.round(im.y);
+  const rep = {}; paginas.forEach(p => new Set(p.imgs.map(clave)).forEach(k => rep[k] = (rep[k] || 0) + 1));
+  const conFirma = paginas.map(p => p.imgs.some(im =>
+    im.w >= 15 && im.w <= 320 && im.h >= 8 && im.h <= 160 && im.w * im.h < p.W * p.H * 0.12 && im.yc < p.H * 0.7 &&
+    !(n > 1 && rep[clave(im)] === n && im.yc < p.H * 0.12)));          // logo repetido en el pie
+  const requeridas = det.todas ? paginas.map((_, i) => i + 1) : [n];
+  const sin = requeridas.filter(i => !conFirma[i - 1]);
+  det.sin = sin;
+  if (!sin.length) { det.motivo = det.todas ? 'Firma en todas las páginas' : 'Firma en la última página'; return { estado: 'OK_IMG', det }; }
+  if (sin.length < requeridas.length) { det.motivo = 'Firmado, pero faltan páginas por firmar: ' + sin.join(', '); return { estado: 'PARCIAL', det }; }
+  det.motivo = 'No se ha detectado ninguna firma'; return { estado: 'SIN_FIRMAR', det };
+}
+
+function _docsPendientesAnalisis(forzar) {
+  return (DB.docsPersonal||[]).filter(d => {
+    const def = _DOCS_LAB.find(x => x.tipo === d.TIPO);
+    return def?.firma && (d.ESTADO === 'SUBIDO' || d.ESTADO === 'VALIDADO') && (forzar || !d.FIRMA_ESTADO) && d.FIRMA_ESTADO !== 'OK_MANUAL';
+  });
+}
+async function _docsAnalizarFirmas(forzar, silencioso) {
+  const lista = _docsPendientesAnalisis(forzar); if (!lista.length) return 0;
+  const info = document.getElementById('docs-firmas-prog'), hoy = new Date().toISOString().slice(0,10); let hechos = 0;
+  for (let i = 0; i < lista.length; i++) {
+    const d = lista[i], def = _DOCS_LAB.find(x => x.tipo === d.TIPO);
+    if (info) info.textContent = '⏳ Leyendo firmas ' + (i+1) + '/' + lista.length + '…';
+    try {
+      let res;
+      if (!/\.pdf$/i.test(d.ARCHIVO || '')) res = { estado: 'REVISAR', det: { motivo: 'No es un PDF: revisa la firma a mano' } };
+      else {
+        const r = await (await fetch(GAS_URL, { method:'POST', body: JSON.stringify({ action:'OBTENER_PDF_B64', fileId: d.ID_DRIVE }) })).json();
+        if (!r.ok) throw new Error(r.error);
+        const raw = atob(r.b64), bytes = new Uint8Array(raw.length); for (let k = 0; k < raw.length; k++) bytes[k] = raw.charCodeAt(k);
+        res = await _firmaAnalizarPDF(bytes, { todas: !!def.todas });
+      }
+      await writeToSheet('DOCS_PERSONAL', { FIRMA_ESTADO: res.estado, FIRMA_DETALLE: JSON.stringify(res.det), FIRMA_ANALIZADO: hoy }, d.ID);
+      d.FIRMA_ESTADO = res.estado; d.FIRMA_DETALLE = JSON.stringify(res.det); hechos++;
+    } catch(e) { console.warn('Análisis de firma', d.ID, e); }
+  }
+  await loadAllData(); if (!silencioso) showToast(hechos + ' documento' + (hechos===1?'':'s') + ' analizado' + (hechos===1?'':'s')); documentacionSec();
+  return hechos;
+}
+function _docsPorSolicitarFirma() {
+  return (DB.docsPersonal||[]).filter(d => (d.ESTADO === 'SUBIDO' || d.ESTADO === 'VALIDADO') && (d.FIRMA_ESTADO === 'SIN_FIRMAR' || d.FIRMA_ESTADO === 'PARCIAL'));
+}
+async function _docsSolicitarFirmas() {
+  const lista = _docsPorSolicitarFirma(); if (!lista.length) return;
+  const nombres = [...new Set(lista.map(d => { const p = (DB.personal||[]).find(x => String(x.ID_MONITOR) === String(d.ID_MONITOR)); return p ? p.NOMBRE : d.ID_MONITOR; }))];
+  if (!confirm('Se pedirá firma en la app a ' + nombres.join(', ') + ' (' + lista.length + ' documentos). Verán el aviso al entrar. ¿Continuar?')) return;
+  let ok = 0;
+  for (const d of lista) { try { await writeToSheet('DOCS_PERSONAL', { ESTADO: 'POR_FIRMAR', NOTAS: 'Firma solicitada ' + new Date().toISOString().slice(0,10) }, d.ID); ok++; } catch(e) {} }
+  await loadAllData(); showToast(ok + ' solicitudes de firma enviadas', ok === lista.length ? 'success' : 'error'); _refreshBadgeDocs(); documentacionSec();
+}
+async function _docsAceptarSinFirma(idMon, tipo) {
+  const d = _docVigente(idMon, tipo); if (!d) return;
+  const hoy = new Date().toISOString().slice(0,10);
+  try { await writeToSheet('DOCS_PERSONAL', { FIRMA_ESTADO: 'OK_MANUAL', ESTADO: 'VALIDADO', VALIDADO_POR: String(currentUser.id), FECHA_VALIDACION: hoy }, d.ID); await loadAllData(); closeModal(); showToast('Documento aceptado: no se pedirá firma'); _refreshBadgeDocs(); documentacionSec(); }
+  catch(e) { showToast('Error: ' + (e.message||e), 'error'); }
+}
+async function _docsPedirFirma(idMon, tipo) {
+  const d = _docVigente(idMon, tipo); if (!d) return;
+  try { await writeToSheet('DOCS_PERSONAL', { ESTADO: 'POR_FIRMAR', NOTAS: 'Firma solicitada ' + new Date().toISOString().slice(0,10) }, d.ID); await loadAllData(); closeModal(); showToast('Firma solicitada al trabajador'); _refreshBadgeDocs(); documentacionSec(); }
+  catch(e) { showToast('Error: ' + (e.message||e), 'error'); }
+}
 
 // Escanea Drive > SM EXTRAESCOLARES > CONTRATOS y registra los documentos nuevos de cada trabajador
 async function _docsEscanearPersonal(silencioso) {
@@ -11025,9 +11172,10 @@ async function _docsEscanearPersonal(silencioso) {
   } catch(e) { if (!silencioso) showToast(e.message || 'Error', 'error'); }
   if (b && !silencioso) { b.disabled = false; b.textContent = '🔄 Buscar en Drive'; }
 }
-function _docsAutoEscaneo() {
+async function _docsAutoEscaneo() {
   let ult = 0; try { ult = parseInt(sessionStorage.getItem('sm_docs_scan') || '0', 10); } catch(_) {}
-  if (Date.now() - ult > 30*60*1000) _docsEscanearPersonal(true);
+  if (Date.now() - ult > 30*60*1000) await _docsEscanearPersonal(true);
+  if (_docsPendientesAnalisis(false).length) _docsAnalizarFirmas(false, true);   // lee las firmas de lo que aún no se ha analizado
 }
 async function _docsValidarTodos() {
   const lista = (DB.docsPersonal||[]).filter(d => d.ESTADO === 'SUBIDO');
@@ -11060,6 +11208,11 @@ function modalDocPersonal(idMon, tipo) {
     `<div style="display:flex;gap:8px;align-items:center;margin-bottom:10px"><span class="badge ${bc}">${bt}</span>
         ${doc && est!=='NO_APLICA' ? `<a href="${esc(doc.URL)}" target="_blank" rel="noopener" class="btn btn-sm btn-secondary">📎 Ver archivo</a><span style="font-size:11px;color:var(--text3)">subido el ${esc(fmtFecha(doc.FECHA_SUBIDA))}</span>` : ''}</div>
      ${est==='RECHAZADO' && doc?.NOTAS ? `<div style="font-size:12px;color:var(--red);margin-bottom:8px">Motivo del rechazo: ${esc(doc.NOTAS)}</div>` : ''}
+     ${doc && def.firma && doc.FIRMA_ESTADO ? `<div style="font-size:12px;margin-bottom:10px;padding:8px 10px;background:var(--bg2);border-radius:6px"><strong style="color:${(_FIRMA_CHIP[doc.FIRMA_ESTADO]||['inherit'])[0]}">${(_FIRMA_CHIP[doc.FIRMA_ESTADO]||['', doc.FIRMA_ESTADO])[1]}</strong>
+        ${_docDetalleFirma(doc).motivo ? '<br><span style="color:var(--text3)">' + esc(_docDetalleFirma(doc).motivo) + '</span>' : ''}
+        <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">
+          ${est!=='POR_FIRMAR' && est!=='NO_APLICA' ? `<button class="btn btn-sm btn-secondary" onclick="_docsPedirFirma('${esc(String(idMon))}','${tipo}')">✍ Pedir firma al trabajador</button>` : ''}
+          ${!['OK_APP','OK_DIGITAL','OK_IMG','OK_MANUAL'].includes(doc.FIRMA_ESTADO) && est!=='NO_APLICA' ? `<button class="btn btn-sm btn-secondary" onclick="_docsAceptarSinFirma('${esc(String(idMon))}','${tipo}')">Aceptar tal cual (ya está firmado)</button>` : ''}</div></div>` : ''}
      ${est==='NO_APLICA' && doc?.NOTAS ? `<div style="font-size:12px;color:var(--text3);margin-bottom:8px">Motivo: ${esc(doc.NOTAS)}</div>` : ''}
      <div style="margin-bottom:12px"><label class="btn btn-sm btn-secondary" style="cursor:pointer;margin:0">⬆ Subir / reemplazar archivo (queda validado)
         <input type="file" accept="image/*,application/pdf" style="display:none" onchange="_docsSubirAdmin('${esc(String(idMon))}','${tipo}',this)"></label></div>

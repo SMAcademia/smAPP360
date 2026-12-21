@@ -1480,7 +1480,8 @@ function subirDocPersonal_(body) {
     var res = appendRow('DOCS_PERSONAL', {
       ID_MONITOR: monitorId, TIPO: tipo, ARCHIVO: nombre, ID_DRIVE: archivo.getId(), URL: archivo.getUrl(),
       ESTADO: porFirmar ? 'POR_FIRMAR' : (validar ? 'VALIDADO' : 'SUBIDO'), FECHA_SUBIDA: hoy, SUBIDO_POR: String(body.subidoPor || monitorId),
-      VALIDADO_POR: validar ? String(body.subidoPor || '') : '', FECHA_VALIDACION: validar ? hoy : '', NOTAS: ''
+      VALIDADO_POR: validar ? String(body.subidoPor || '') : '', FECHA_VALIDACION: validar ? hoy : '', NOTAS: '',
+      FIRMA_ESTADO: String(body.firmaEstado || ''), FIRMA_DETALLE: String(body.firmaDetalle || ''), FIRMA_ANALIZADO: body.firmaEstado ? hoy : ''
     });
     if (!res || !res.ok) return { ok: false, error: (res && res.error) || 'No se pudo registrar el documento' };
     return { ok: true, id: res && res.id, url: archivo.getUrl(), fileId: archivo.getId(), estado: porFirmar ? 'POR_FIRMAR' : (validar ? 'VALIDADO' : 'SUBIDO') };
