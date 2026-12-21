@@ -10488,6 +10488,13 @@ async function _pfAnalizar() {
   let ry = 20; for (let k = 0; k < 5 && _pfColisiones(ref, ref.w - rw - 26, ry, rw, rh) > 0; k++) ry += 16;
   _pf.rub = { fx: (ref.w - rw - 26) / ref.w, fy: ry / ref.h, fw: rw / ref.w };
 
+  if (/margen\s+izquierdo/i.test(todoTexto)) {   // «todas las páginas deberán ir firmadas en el margen izquierdo»
+    const minX = Math.min(...pags.flatMap(pg => pg.items.map(it => it.x)).filter(x => x > 2), 60);
+    const rw2 = Math.max(22, Math.min(60, minX - 8)), ref2 = pags[0];
+    let ry2 = ref2.h * 0.3; for (let k = 0; k < 6 && _pfColisiones(ref2, 4, ry2, rw2, rw2 * _pf.aspect) > 0; k++) ry2 += 26;
+    _pf.rub = { fx: 4 / ref2.w, fy: ry2 / ref2.h, fw: rw2 / ref2.w };
+    _pf.info += ' El documento pide rubricar en el margen izquierdo.';
+  }
   const kw = /contrato|acuerdo|condiciones de trabajo|transparencia/i.test(_pf.titulo);
   _pf.todas = pags.length > 1 && (hint || (_pf.opts.todas !== undefined ? !!_pf.opts.todas : kw));
   if (hint) _pf.info += ' El documento pide firmar todas las páginas.';
@@ -11056,7 +11063,7 @@ function _docsMotivoFirma(d) {
 const _FIRMA_CHIP = {
   OK_APP:     ['var(--green)', '✍ firmado en la app'],
   OK_DIGITAL: ['var(--green)', '✍ firma digital'],
-  OK_IMG:     ['var(--green)', '✍ firmado'],
+  OK_IMG:     ['var(--green)', '✍ firma detectada'],
   OK_MANUAL:  ['var(--green)', '✍ aceptado por administración'],
   PARCIAL:    ['var(--red)',   '✍ firma incompleta'],
   SIN_FIRMAR: ['var(--red)',   '✍ sin firmar'],
@@ -11064,55 +11071,105 @@ const _FIRMA_CHIP = {
   REVISAR:    ['var(--amber)', '✍ revisar a mano'],
 };
 
-// Analiza el PDF: firma digital, marca de la app o imágenes de firma por página (ignora logos de cabecera/pie repetidos)
+// Analiza el PDF: firma digital, marca de la app o imágenes de firma atribuidas al trabajador.
+// Una imagen cuenta como firma del trabajador solo si está junto a su etiqueta («El/la Trabajador/a», «Firma del perceptor»…)
+// o, en las demás hojas, en la franja de rúbrica (margen izquierdo si el documento lo pide; si no, el pie).
+// Las imágenes pegadas a la etiqueta de la empresa, los logos y los códigos QR no cuentan.
+const _FIRMA_V = 3;
+function _normFirma(x) { return String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase(); }
+// Extrae los certificados de las firmas electrónicas (/Contents <hex>) y dice si alguno es del trabajador
+function _firmaElectronicas(raw, regla) {
+  const out = { n: 0, firmantes: [], delTrabajador: false };
+  const re = /\/Contents\s*<([0-9A-Fa-f]{200,})>/g; let m, blobs = [];
+  while ((m = re.exec(raw))) {
+    out.n++; const hex = m[1].replace(/(00)+$/, ''); const by = []; for (let i = 0; i + 1 < hex.length; i += 2) by.push(parseInt(hex.substr(i, 2), 16));
+    for (let i = 0; i + 8 < by.length; i++) if (by[i] === 0x55 && by[i+1] === 4 && by[i+2] === 3 && (by[i+3] === 0x0c || by[i+3] === 0x13 || by[i+3] === 0x14 || by[i+3] === 0x1e)) {   // OID 2.5.4.3 (CN)
+      const len = by[i+4]; const str = by.slice(i + 5, i + 5 + len).filter(c => c > 0).map(c => String.fromCharCode(c)).join('').trim();
+      if (str && !out.firmantes.includes(str)) out.firmantes.push(str);
+    }
+    blobs.push(_normFirma(by.filter(c => c > 0 && c < 256).map(c => String.fromCharCode(c)).join('')));
+  }
+  const toks = _normFirma(regla.nombre).split(/\s+/).filter(t => t.length >= 3), nif = _normFirma(regla.nif).replace(/\s+/g, '');
+  out.delTrabajador = blobs.some(b => (nif && b.includes(nif)) || (toks.length >= 2 && toks.filter(t => b.includes(t)).length >= Math.max(2, Math.ceil(toks.length * 0.6))));
+  return out;
+}
 async function _firmaAnalizarPDF(bytes, regla) {
   await _cargarLibsPDF();
-  const todas0 = !!regla.todas;
   const doc = await pdfjsLib.getDocument({ data: bytes.slice(0) }).promise;
   const n = doc.numPages;
-  const det = { pags: n, todas: todas0, sin: [], motivo: '' };
+  const det = { v: _FIRMA_V, pags: n, todas: !!regla.todas, sin: [], motivo: '', diag: [] };
   try { const md = await doc.getMetadata(); if (/SMAPP-FIRMA/.test(String(md?.info?.Keywords || ''))) { det.motivo = 'Marca de firma de la app'; return { estado: 'OK_APP', det }; } } catch(_) {}
-  let txt = ''; try { txt = new TextDecoder('latin1').decode(bytes); } catch(_) {}
-  if (/\/ByteRange\s*\[/.test(txt) && /\/Type\s*\/Sig\b|\/FT\s*\/Sig\b|\/SubFilter\s*\/(adbe|ETSI)/.test(txt)) { det.motivo = 'Firma digital certificada'; return { estado: 'OK_DIGITAL', det }; }
+  let raw = ''; try { raw = new TextDecoder('latin1').decode(bytes); } catch(_) {}
+  // Firmas electrónicas del PDF: los formularios oficiales (SEPE, Ministerio…) vienen sellados por el organismo emisor.
+  // Solo cuenta como firma del trabajador si el certificado es suyo (nombre o NIF).
+  const fe = _firmaElectronicas(raw, regla);
+  if (fe.n) {
+    det.firmantes = fe.firmantes.slice(0, 4);
+    if (fe.delTrabajador) { det.motivo = 'Firma electrónica del trabajador' + (fe.firmantes.length ? ' (' + fe.firmantes[0] + ')' : ''); return { estado: 'OK_DIGITAL', det }; }
+    det.sello = 'Sellado digitalmente por ' + (fe.firmantes.length ? fe.firmantes.join(' / ') : 'otra entidad') + ' (no por el trabajador)';
+  }
 
   const OPS = pdfjsLib.OPS, mul = (m, k) => [m[0]*k[0]+m[2]*k[1], m[1]*k[0]+m[3]*k[1], m[0]*k[2]+m[2]*k[3], m[1]*k[2]+m[3]*k[3], m[0]*k[4]+m[2]*k[5]+m[4], m[1]*k[4]+m[3]*k[5]+m[5]];
+  const RE_TRAB = /(trabajador|trabajadora|perceptor|perceptora|interesad[oa]|empleado|empleada)/i;
+  const RE_OTRO = /(representante|empresa|empleador|empresario|menor|tutor)/i;
   const paginas = []; let textoTodo = '';
   for (let i = 1; i <= n; i++) {
     const page = await doc.getPage(i), vp = page.getViewport({ scale: 1 }), W = vp.width, H = vp.height;
-    try { const tc = await page.getTextContent(); textoTodo += ' ' + tc.items.map(t => t.str).join(' '); } catch(_) {}
+    let items = [];
+    try { const tc = await page.getTextContent(); items = tc.items.filter(t => t.str && t.str.trim()).map(t => ({ s: t.str.trim(), x: t.transform[4], y: t.transform[5], w: t.width || 0, h: Math.abs(t.height) || 10 })); } catch(_) {}
+    textoTodo += ' ' + items.map(t => t.s).join(' ');
     const ops = await page.getOperatorList(); let ctm = [1,0,0,1,0,0]; const st = [], imgs = [];
     ops.fnArray.forEach((f, k) => {
-      if (f === OPS.save) st.push(ctm.slice());
-      else if (f === OPS.restore) ctm = st.pop() || ctm;
-      else if (f === OPS.transform) ctm = mul(ctm, ops.argsArray[k]);
+      if (f === OPS.save) st.push(ctm.slice()); else if (f === OPS.restore) ctm = st.pop() || ctm; else if (f === OPS.transform) ctm = mul(ctm, ops.argsArray[k]);
       else if (f === OPS.paintImageXObject || f === OPS.paintInlineImageXObject || f === OPS.paintImageMaskXObject || f === OPS.paintJpegXObject) {
         const w = Math.hypot(ctm[0], ctm[1]), h = Math.hypot(ctm[2], ctm[3]);
-        imgs.push({ w, h, x: ctm[4], y: Math.min(ctm[5], ctm[5] + ctm[3]), yc: ctm[5] + ctm[3] / 2 });
+        imgs.push({ w, h, cx: ctm[4] + (ctm[0] + ctm[2]) / 2, cy: ctm[5] + (ctm[1] + ctm[3]) / 2 });
       }
     });
-    paginas.push({ W, H, imgs });
+    paginas.push({ W, H, items, imgs });
   }
   const escaneada = p => p.imgs.some(im => im.w > p.W * 0.8 && im.h > p.H * 0.6);
   if (paginas.filter(escaneada).length >= Math.ceil(n / 2)) { det.motivo = 'PDF escaneado: no se puede comprobar la firma automáticamente'; return { estado: 'ESCANEADO', det }; }
-  if (/(r[uú]brica|firma|firmar|visar|inicial).{0,60}(todas|cada).{0,25}(p[aá]gina|hoja)|todas las (p[aá]ginas|hojas)/i.test(textoTodo)) det.todas = true;
+  const margenIzq = /margen\s+izquierdo/i.test(textoTodo);
+  if (margenIzq || /(r[uú]brica|firma|firmar|visar|inicial).{0,60}(todas|cada).{0,25}(p[aá]gina|hoja)|todas las (p[aá]ginas|hojas)/i.test(textoTodo)) det.todas = true;
+  det.margen = margenIzq;
 
-  const clave = im => Math.round(im.w) + 'x' + Math.round(im.h) + '@' + Math.round(im.x) + ',' + Math.round(im.y);
-  const rep = {}; paginas.forEach(p => new Set(p.imgs.map(clave)).forEach(k => rep[k] = (rep[k] || 0) + 1));
-  const conFirma = paginas.map(p => p.imgs.some(im =>
-    im.w >= 15 && im.w <= 320 && im.h >= 8 && im.h <= 160 && im.w * im.h < p.W * p.H * 0.12 && im.yc < p.H * 0.7 &&
-    !(n > 1 && rep[clave(im)] === n && im.yc < p.H * 0.12)));          // logo repetido en el pie
-  const requeridas = det.todas ? paginas.map((_, i) => i + 1) : [n];
-  const sin = requeridas.filter(i => !conFirma[i - 1]);
-  det.sin = sin;
-  if (!sin.length) { det.motivo = det.todas ? 'Firma en todas las páginas' : 'Firma en la última página'; return { estado: 'OK_IMG', det }; }
-  if (sin.length < requeridas.length) { det.motivo = 'Firmado, pero faltan páginas por firmar: ' + sin.join(', '); return { estado: 'PARCIAL', det }; }
-  det.motivo = 'No se ha detectado ninguna firma'; return { estado: 'SIN_FIRMAR', det };
+  // ¿qué imágenes son candidatas a firma? (se descartan logos pequeños, fondos y cuadrados tipo QR)
+  const esFirma = (im, p) => im.w >= 12 && im.w <= 340 && im.h >= 6 && im.h <= 170 && im.w * im.h < p.W * p.H * 0.12 && !(Math.abs(im.w / im.h - 1) < 0.25 && im.w < 110);
+  const anclas = paginas.map(p => p.items.filter(t => t.s.length <= 45 && (RE_TRAB.test(t.s) || RE_OTRO.test(t.s))).map(t => ({ trab: RE_TRAB.test(t.s) && !/empresa|representante/i.test(t.s), cx: t.x + t.w / 2, cy: t.y })));
+  const ult = anclas.map((a, i) => a.some(x => x.trab) ? i + 1 : 0).filter(Boolean).pop() || 0;   // última página con etiqueta del trabajador
+  const trabajadorAtribuida = (idx) => {
+    const p = paginas[idx], a = anclas[idx]; if (!a.some(x => x.trab)) return 0;
+    return p.imgs.filter(im => esFirma(im, p)).filter(im => {
+      let mejor = null, d0 = 1e9; a.forEach(x => { const d = Math.hypot(im.cx - x.cx, im.cy - x.cy); if (d < d0) { d0 = d; mejor = x; } });
+      return mejor && mejor.trab && d0 < 190;
+    }).length;
+  };
+  const rubrica = (idx) => { const p = paginas[idx]; return p.imgs.filter(im => esFirma(im, p) && im.w <= 130 && im.h <= 90 && (margenIzq ? im.cx < p.W * 0.16 : im.cy < p.H * 0.16)).length; };
+  det.diag = paginas.map((p, i) => 'p' + (i+1) + ':img' + p.imgs.length + '/firma' + p.imgs.filter(im => esFirma(im, p)).length + '/trab' + trabajadorAtribuida(i) + '/rub' + rubrica(i));
+  det.firmaPag = ult;
+
+  const sello0 = det.sello ? ' · ' + det.sello : '';
+  if (!ult) {   // no se encuentra la etiqueta del trabajador
+    const hay = paginas.some(p => p.imgs.some(im => esFirma(im, p)));
+    det.motivo = (hay ? 'No localizo dónde firma el trabajador: revisa a mano' : 'No se ha detectado ninguna firma') + sello0;
+    det.sin = det.todas ? paginas.map((_, i) => i + 1) : [n];
+    return { estado: hay ? 'REVISAR' : 'SIN_FIRMAR', det };
+  }
+  const requeridas = det.todas ? paginas.map((_, i) => i + 1) : [ult];
+  const ok = i => i === ult ? (trabajadorAtribuida(i - 1) > 0 || (det.todas && rubrica(i - 1) > 0)) : (rubrica(i - 1) > 0 || trabajadorAtribuida(i - 1) > 0);
+  const sin = requeridas.filter(i => !ok(i)); det.sin = sin;
+  const sello = det.sello ? ' · ' + det.sello : '';
+  if (!sin.length) { det.motivo = det.todas ? 'Firma del trabajador en todas las páginas' : 'Firma del trabajador en la página ' + ult; return { estado: 'OK_IMG', det }; }
+  if (sin.length < requeridas.length) { det.motivo = 'Faltan páginas por firmar: ' + sin.join(', ') + sello; return { estado: 'PARCIAL', det }; }
+  det.motivo = 'No se ha detectado la firma del trabajador' + sello; return { estado: 'SIN_FIRMAR', det };
 }
 
 function _docsPendientesAnalisis(forzar) {
   return (DB.docsPersonal||[]).filter(d => {
     const def = _DOCS_LAB.find(x => x.tipo === d.TIPO);
-    return def?.firma && (d.ESTADO === 'SUBIDO' || d.ESTADO === 'VALIDADO') && (forzar || !d.FIRMA_ESTADO) && d.FIRMA_ESTADO !== 'OK_MANUAL';
+    const vieja = d.FIRMA_ESTADO && !['OK_MANUAL','OK_APP'].includes(d.FIRMA_ESTADO) && _docDetalleFirma(d).v !== _FIRMA_V;   // análisis hecho con una versión anterior del lector
+    return def?.firma && (d.ESTADO === 'SUBIDO' || d.ESTADO === 'VALIDADO') && (forzar || !d.FIRMA_ESTADO || vieja) && d.FIRMA_ESTADO !== 'OK_MANUAL';
   });
 }
 async function _docsAnalizarFirmas(forzar, silencioso) {
@@ -11128,7 +11185,8 @@ async function _docsAnalizarFirmas(forzar, silencioso) {
         const r = await (await fetch(GAS_URL, { method:'POST', body: JSON.stringify({ action:'OBTENER_PDF_B64', fileId: d.ID_DRIVE }) })).json();
         if (!r.ok) throw new Error(r.error);
         const raw = atob(r.b64), bytes = new Uint8Array(raw.length); for (let k = 0; k < raw.length; k++) bytes[k] = raw.charCodeAt(k);
-        res = await _firmaAnalizarPDF(bytes, { todas: !!def.todas });
+        const per = (DB.personal||[]).find(x => String(x.ID_MONITOR) === String(d.ID_MONITOR)) || {};
+        res = await _firmaAnalizarPDF(bytes, { todas: !!def.todas, nombre: [per.NOMBRE, per.APELLIDOS].filter(Boolean).join(' '), nif: per.DNI || '' });
       }
       await writeToSheet('DOCS_PERSONAL', { FIRMA_ESTADO: res.estado, FIRMA_DETALLE: JSON.stringify(res.det), FIRMA_ANALIZADO: hoy }, d.ID);
       d.FIRMA_ESTADO = res.estado; d.FIRMA_DETALLE = JSON.stringify(res.det); hechos++;
