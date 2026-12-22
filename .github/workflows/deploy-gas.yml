@@ -46,7 +46,10 @@ jobs:
           CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
           GAS_SCRIPT_ID: ${{ secrets.GAS_SCRIPT_ID }}
         run: |
-          printf '%s' "$CLASPRC_JSON" > "$HOME/.clasprc.json"
+          # Al copiar de la terminal los textos largos se parten en varias líneas: se quitan saltos de línea y retornos
+          printf '%s' "$CLASPRC_JSON" | tr -d '\r\n' > "$HOME/.clasprc.json"
+          node -e "JSON.parse(require('fs').readFileSync(process.env.HOME+'/.clasprc.json','utf8'))" \
+            || { echo "::error::CLASPRC_JSON no es un JSON válido (se copió incompleto o cortado). Vuelve a copiar todo el contenido de ~/.clasprc.json."; exit 1; }
           printf '{"scriptId":"%s","rootDir":"."}' "$GAS_SCRIPT_ID" > scripts/.clasp.json
 
       - name: Subir el código
