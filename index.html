@@ -14910,7 +14910,8 @@ function extraResumen() {
   const kAltasMes = insExtras.filter(i => String(i.FECHA_ALTA||'').startsWith(mesActK)).length;
 
   // KPI: pagos mes actual — solo cobros del AMPA como entidad (LINEA='AMPA')
-  const pagosMes = DB.pagos.filter(p => _mesNorm(p.MES) === mesActK && p.LINEA === 'AMPA');
+  const verDinero = !isAmpa();   // el AMPA no ve los ingresos de la empresa
+  const pagosMes = verDinero ? DB.pagos.filter(p => _mesNorm(p.MES) === mesActK && p.LINEA === 'AMPA') : [];
   const cobradoMes  = pagosMes.reduce((s,p) => s + cobradoDe(p), 0);
   const pendienteMes = pagosMes.reduce((s,p) => s + pendienteDe(p), 0);
   const totalDonutVal = cobradoMes + pendienteMes || 1;
@@ -15008,8 +15009,8 @@ function extraResumen() {
       <div class="kpi"><div class="kpi-n">${kSocios}</div><div class="kpi-l">Socios AMPA activos</div></div>
       <div class="kpi"><div class="kpi-n">${kAlumnos}</div><div class="kpi-l">Alumnos extraescolares</div></div>
       <div class="kpi"><div class="kpi-n">+${kAltasMes}</div><div class="kpi-l">Altas este mes</div></div>
-      <div class="kpi"><div class="kpi-n">${fmtEur(cobradoMes)}</div><div class="kpi-l">Cobrado ${mesActK}</div></div>
-      <div class="kpi"><div class="kpi-n">${fmtEur(pendienteMes)}</div><div class="kpi-l">Pendiente ${mesActK}</div></div>
+      ${verDinero ? `<div class="kpi"><div class="kpi-n">${fmtEur(cobradoMes)}</div><div class="kpi-l">Cobrado ${mesActK}</div></div>
+      <div class="kpi"><div class="kpi-n">${fmtEur(pendienteMes)}</div><div class="kpi-l">Pendiente ${mesActK}</div></div>` : ''}
       <div class="kpi"><div class="kpi-n">${tasaMed!==null?tasaMed+'%':'—'}</div><div class="kpi-l">Asistencia media</div></div>
       <div class="kpi"><div class="kpi-n">${kAlertaAsist}</div><div class="kpi-l">Alertas &lt;50%</div></div>
     </div>`;
@@ -15049,14 +15050,14 @@ function extraResumen() {
 
       <!-- KPIs fila 2: financiero + asistencia -->
       <div class="kpis" style="margin-bottom:0">
-        <div class="kpi">
+        ${verDinero ? `<div class="kpi">
           <div class="kpi-n">${fmtEur(cobradoMes)}</div>
           <div class="kpi-l">Cobrado ${mesActK}</div>
         </div>
         <div class="kpi">
           <div class="kpi-n" style="color:${pendienteMes>0?'var(--amber)':'var(--text1)'}">${fmtEur(pendienteMes)}</div>
           <div class="kpi-l">Pendiente ${mesActK}</div>
-        </div>
+        </div>` : ''}
         <div class="kpi">
           <div class="kpi-n" style="color:${colorTasa(tasaMed)}">${tasaMed!==null?tasaMed+'%':'—'}</div>
           <div class="kpi-l">Asistencia ${mesAsistLabel}</div>
@@ -15068,7 +15069,7 @@ function extraResumen() {
       </div>
 
       <!-- Gráficos -->
-      <div style="display:grid;grid-template-columns:1fr 1fr 220px;gap:16px;align-items:start">
+      <div style="display:grid;grid-template-columns:${verDinero ? '1fr 1fr 220px' : '1fr 1fr'};gap:16px;align-items:start">
         <div class="card">
           <div class="card-title">Alumnos inscritos por actividad</div>
           <div style="margin-top:12px">${barrasInsH}</div>
@@ -15082,7 +15083,7 @@ function extraResumen() {
             <span style="color:var(--red)">● &lt;50%</span>
           </div>
         </div>
-        <div class="card" style="display:flex;flex-direction:column;align-items:center">
+        ${verDinero ? `<div class="card" style="display:flex;flex-direction:column;align-items:center">
           <div class="card-title" style="width:100%;text-align:center">Mensualidades ${mesActK}</div>
           <div style="position:relative;margin:10px auto 6px">
             ${donutSvg}
@@ -15101,7 +15102,7 @@ function extraResumen() {
               <strong style="font-variant-numeric:tabular-nums">${fmtEur(pendienteMes)}</strong>
             </div>
           </div>
-        </div>
+        </div>` : ''}
       </div>
 
       <!-- Tabla asistencia por alumno -->

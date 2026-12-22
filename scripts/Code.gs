@@ -202,7 +202,7 @@ function getAllData(ligero) {
   var book = ss_();
   // Carga ligera (monitores y entrenadores): sin finanzas, banco, facturas, reservas ni AMPA
   var soloAmpa = (ligero === 'ampa');
-  var extraAmpa = { NOMINAS:1, SESIONES:1, ASISTENCIAS_FUTBOL:1, PREINSCRIPCIONES:1 };   // además, el perfil AMPA no usa esto
+  var extraAmpa = { PAGOS:1, NOMINAS:1, SESIONES:1, ASISTENCIAS_FUTBOL:1, PREINSCRIPCIONES:1 };   // además, el perfil AMPA no usa esto
   var leer = function(nombre, pesada) { return (ligero && (pesada || (soloAmpa && extraAmpa[nombre]))) ? [] : sheetToJSON(book, nombre); };
   return {
     ok:                      true,
