@@ -6251,8 +6251,12 @@ function facturaDesdePago(p) {
   let cliId = '';
   let cliNombre = '';
 
+  let cliNif = '';
   if (esExterno) {
-    cliNombre = (p.NOTAS||'').split('\n')[0].replace(/^Pagador:\s*/,'').trim();
+    const pe = (DB.pagadoresExternos||[]).find(x => String(x.ID) === String(p.ID_PAGADOR_EXT||''));
+    cliNombre = pe ? (pe.RAZON_SOCIAL || pe.NOMBRE || '')
+                   : (p.NOTAS||'').split('\n')[0].replace(/^Pagador:\s*/,'').trim();
+    cliNif    = pe?.CIF || '';
   } else {
     let cli = p.ID_CLIENTE
       ? DB.clientes.find(c => String(c.ID_CLIENTE||c.ID) === String(p.ID_CLIENTE))
@@ -6337,6 +6341,9 @@ function facturaDesdePago(p) {
     ESTADO_AEAT:    'EMITIDA',
     _fromPagoIds:   allIds,
     _cliLibre:      esExterno ? cliNombre : '',
+    _externo:       esExterno,
+    _pagExtId:      esExterno ? String(p.ID_PAGADOR_EXT||'') : '',
+    CLIENTE_NIF:    cliNif,
   });
 }
 
@@ -9458,6 +9465,10 @@ function modalFactura(f) {
   const isNew       = !f.ID_FACTURA;
   const fromPagoIds = f._fromPagoIds || (f._fromPagoId ? [f._fromPagoId] : []);
   const cliLibre    = f._cliLibre   || '';
+  const modoLibre   = !!(cliLibre || f._externo);
+  const pagExtOps   = (DB.pagadoresExternos||[]).slice()
+    .sort((a,b) => String(a.RAZON_SOCIAL||a.NOMBRE||'').localeCompare(String(b.RAZON_SOCIAL||b.NOMBRE||''), 'es'))
+    .map(x => `<option value="${esc(x.ID)}" ${String(x.ID)===String(f._pagExtId||'')?'selected':''}>${esc((x.RAZON_SOCIAL||x.NOMBRE||x.ID)+(x.TIPO?' · '+x.TIPO:''))}</option>`).join('');
 
   const clientes = DB.clientes.map(c => {
     const sel = f.ID_CLIENTE
@@ -9480,12 +9491,18 @@ function modalFactura(f) {
         <input type="date" id="fac-fecha" value="${esc(f.FECHA_EXP||new Date().toISOString().slice(0,10))}"></div>
       <div class="field"><label>Serie</label>
         <input id="fac-serie" class="upper" value="${esc(f.SERIE||'SM')}" style="width:80px"></div>
-      ${cliLibre
-        ? `<div class="field span2"><label>Nombre del pagador <span class="req">*</span></label>
+      ${modoLibre
+        ? `<div class="field span2"><label>Pagador externo (AMPA, club…)</label>
+            <select id="fac-pagext" onchange="_facPagExtChange(this)">
+              <option value="">— Escribir a mano —</option>${pagExtOps}
+            </select></div>
+           <div class="field"><label>Nombre del pagador <span class="req">*</span></label>
             <input id="fac-cli-libre" value="${esc(cliLibre)}" placeholder="Nombre completo del pagador">
-            <input type="hidden" id="fac-cli" value=""></div>`
+            <input type="hidden" id="fac-cli" value=""></div>
+           <div class="field"><label>NIF / CIF receptor</label>
+            <input id="fac-nif-rec" class="upper" value="${esc(f.CLIENTE_NIF||f.NIF_RECEPTOR||'')}" placeholder="Opcional"></div>`
         : `<div class="field"><label>Cliente <span class="req">*</span></label>
-            <select id="fac-cli">${clientes}</select></div>
+            <select id="fac-cli" onchange="_facCliChange(this)">${clientes}${pagExtOps ? `<optgroup label="Pagadores externos (AMPA, club…)">${(DB.pagadoresExternos||[]).map(x => `<option value="PE:${esc(x.ID)}">${esc((x.RAZON_SOCIAL||x.NOMBRE||x.ID)+(x.TIPO?' · '+x.TIPO:''))}</option>`).join('')}</optgroup>` : ''}</select></div>
            <div class="field"><label>NIF / DNI receptor</label>
             <input id="fac-nif-rec" class="upper" value="${esc(f.CLIENTE_NIF||f.NIF_RECEPTOR||'')}" placeholder="Opcional"></div>`}
       <div class="field span2"><label>Concepto <span class="req">*</span></label>
@@ -9520,6 +9537,15 @@ function modalFactura(f) {
   if (nifEl) nifEl.addEventListener('input', function(){ const p=this.selectionStart; this.value=this.value.toUpperCase(); try{this.setSelectionRange(p,p)}catch(_){} });
   const serEl = document.getElementById('fac-serie');
   if (serEl) serEl.addEventListener('input', function(){ const p=this.selectionStart; this.value=this.value.toUpperCase(); try{this.setSelectionRange(p,p)}catch(_){} });
+}
+
+function _facPagExtChange(sel) {
+  const pe = (DB.pagadoresExternos||[]).find(x => String(x.ID) === String(sel.value));
+  if (!pe) return;
+  const nom = document.getElementById('fac-cli-libre');
+  const nif = document.getElementById('fac-nif-rec');
+  if (nom) nom.value = pe.RAZON_SOCIAL || pe.NOMBRE || '';
+  if (nif) nif.value = pe.CIF || '';
 }
 
 function _facCliChange(sel) {
@@ -9849,8 +9875,13 @@ async function _ejecutarReparacion(repairs) {
 }
 
 async function saveFactura(isNew, id) {
-  const cliId     = document.getElementById('fac-cli')?.value||'';
-  const cliLibre  = document.getElementById('fac-cli-libre')?.value?.trim()||'';
+  let cliId       = document.getElementById('fac-cli')?.value||'';
+  let cliLibre    = document.getElementById('fac-cli-libre')?.value?.trim()||'';
+  if (cliId.startsWith('PE:')) {   // pagador externo elegido en el desplegable de clientes
+    const pe = (DB.pagadoresExternos||[]).find(x => 'PE:'+String(x.ID) === cliId);
+    cliLibre = cliLibre || (pe ? (pe.RAZON_SOCIAL || pe.NOMBRE || '') : '');
+    cliId = '';
+  }
   const fecha     = document.getElementById('fac-fecha')?.value||'';
   const serie     = (document.getElementById('fac-serie')?.value||'SM').trim().toUpperCase();
   const desc      = document.getElementById('fac-desc')?.value.trim()||'';
