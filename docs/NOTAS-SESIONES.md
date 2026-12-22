@@ -33,12 +33,14 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 - Estado de los secretos `CLASPRC_JSON` y `GAS_SCRIPT_ID`: sin comprobar; el workflow nunca se ha probado de verdad.
 
 **Pendiente (Samy, desde el móvil)**
-- [ ] Activar «API de Google Apps Script» en https://script.google.com/home/usersettings
-- [ ] En https://shell.cloud.google.com: `npx @google/clasp@3.4.1 login --no-localhost`; autorizar con la cuenta propietaria del script; la página final da error: copiar su URL y pegarla en la terminal.
-- [ ] `cat ~/.clasprc.json` y copiar el resultado (no pegarlo en chats ni en el repositorio).
-- [ ] GitHub → Settings → Secrets and variables → Actions: crear `CLASPRC_JSON` (ese texto) y `GAS_SCRIPT_ID` (ID del script).
-- [ ] Antes del primer despliegue: comprobar que en el editor solo existen `Code.gs` y `appsscript.json` (`clasp push` sustituye todo el proyecto) y que su `Code.gs` no tiene cambios que falten en `main`.
-- [ ] Actions → Desplegar Apps Script → Run workflow; después revisar el resultado y que la app responde en la misma URL.
+- [x] Activar «API de Google Apps Script» en https://script.google.com/home/usersettings
+- [x] En https://shell.cloud.google.com: `npx @google/clasp@3.4.1 login --no-localhost`; autorizar con la cuenta propietaria del script; la página final da error: copiar su URL y pegarla en la terminal.
+- [x] Copiar el contenido en **base64 en una sola línea**: `base64 -w0 ~/.clasprc.json; echo` (copiar el JSON tal cual falló: la terminal parte las líneas largas). Nunca pegarlo en chats ni en el repositorio.
+- [x] GitHub → Settings → Secrets and variables → Actions: crear `CLASPRC_JSON` (ese texto) y `GAS_SCRIPT_ID` (ID del script).
+- [x] Antes del primer despliegue: comprobar que en el editor solo existen `Code.gs` y `appsscript.json` (`clasp push` sustituye todo el proyecto) y que su `Code.gs` no tiene cambios que falten en `main`.
+- [x] Actions → Desplegar Apps Script → Run workflow; después revisar el resultado y que la app responde en la misma URL.
+
+**Estado:** primer despliegue automático correcto (ejecución #19, 22-dic). Desde ahora, cada cambio en `scripts/Code.gs` o `scripts/appsscript.json` en `main` se despliega solo (misma URL). El secreto `CLASPRC_JSON` admite JSON o base64; si hay que renovarlo: `npx @google/clasp@3.4.1 login --no-localhost` y `base64 -w0 ~/.clasprc.json; echo`.
 
 ---
 
