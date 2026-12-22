@@ -5,7 +5,7 @@ Es un repositorio público: **no se escriben aquí datos personales de alumnos o
 
 ## Reglas de seguridad para cambios (a petición de Samy, 22-dic)
 Un cambio dejó a las monitoras sin acceso (pantalla de carga infinita). Para que no se repita, **cualquier chat que toque la app o el Apps Script debe**:
-1. **Probar siempre el acceso con rol MONITOR** (y ENTRENADOR/FAMILIA si procede), no solo con administración, antes de subir a `main`.
+1. **Probar siempre el acceso con rol MONITOR y con rol AMPA** (y ENTRENADOR/FAMILIA si procede), no solo con administración, antes de subir a `main`.
 2. **No engordar la carga inicial (`GET_ALL`)**: lo nuevo que solo use administración se pide aparte (acción propia), no se añade a la carga que hacen todos los usuarios. Monitores y entrenadores usan carga ligera (`ligero=1`).
 3. **Avisar a Samy antes de subir cambios que toquen el arranque, el login o la carga de datos**, para que decida el momento y no sea en horario de trabajo. Indicar si requieren redesplegar el Apps Script.
 4. Toda lógica nueva que se ejecute al arrancar o al pintar debe ir protegida con `try/catch` para que un fallo no deje la app en la pantalla de carga.
