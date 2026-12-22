@@ -813,7 +813,12 @@ function _normPreinsc(r) {
 }
 
 // Monitores y entrenadores no ven finanzas, banco ni facturas: reciben una carga ligera (menos datos = abre antes con cobertura justa)
-function _gasParams() { return (currentUser && ['MONITOR','ENTRENADOR'].includes(currentUser.rol)) ? { ligero: 1 } : {}; }
+function _gasParams() {
+  const r = currentUser && currentUser.rol;
+  if (r === 'MONITOR' || r === 'ENTRENADOR') return { ligero: 1 };
+  if (r === 'AMPA' || (r && String(r).startsWith('AMPA_'))) return { ligero: 'ampa' };   // AMPA: sin finanzas, banco, nóminas, fútbol ni reservas
+  return {};
+}
 function loadAllData() {
   window._gasInFlight = (window._gasInFlight || 0) + 1;
   return gasRequest('GET_ALL', _gasParams(), 45000).finally(() => { window._gasInFlight = Math.max(0, (window._gasInFlight || 1) - 1); }).then(raw => {

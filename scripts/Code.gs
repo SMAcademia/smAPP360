@@ -39,7 +39,7 @@ function doGet(e) {
         break;
 
       case 'GET_ALL':
-        result = getAllData(e.parameter.ligero === '1');
+        result = getAllData(e.parameter.ligero === 'ampa' ? 'ampa' : (e.parameter.ligero === '1' ? true : false));
         break;
 
       case 'APPEND':
@@ -201,23 +201,25 @@ function jsonp(callback, data) {
 function getAllData(ligero) {
   var book = ss_();
   // Carga ligera (monitores y entrenadores): sin finanzas, banco, facturas, reservas ni AMPA
-  var leer = function(nombre, pesada) { return (ligero && pesada) ? [] : sheetToJSON(book, nombre); };
+  var soloAmpa = (ligero === 'ampa');
+  var extraAmpa = { NOMINAS:1, SESIONES:1, ASISTENCIAS_FUTBOL:1, PREINSCRIPCIONES:1 };   // además, el perfil AMPA no usa esto
+  var leer = function(nombre, pesada) { return (ligero && (pesada || (soloAmpa && extraAmpa[nombre]))) ? [] : sheetToJSON(book, nombre); };
   return {
     ok:                      true,
     clientes:                sheetToJSON(book, 'CLIENTES'),
     alumnos:                 sheetToJSON(book, 'ALUMNOS'),
     actividades:             sheetToJSON(book, 'ACTIVIDADES'),
-    preinscripciones:        sheetToJSON(book, 'PREINSCRIPCIONES'),
+    preinscripciones:        leer('PREINSCRIPCIONES', false),
     inscripciones:           sheetToJSON(book, 'INSCRIPCIONES'),
     pagos:                   leer('PAGOS', true),
     facturas:                leer('FACTURAS', true),
     personal:                sheetToJSON(book, 'PERSONAL'),
     ausencias:               sheetToJSON(book, 'AUSENCIAS'),
     registroHorario:         sheetToJSON(book, 'REGISTRO_HORARIO'),
-    sesiones:                sheetToJSON(book, 'SESIONES'),
-    asistenciasFutbol:       sheetToJSON(book, 'ASISTENCIAS_FUTBOL'),
+    sesiones:                leer('SESIONES', false),
+    asistenciasFutbol:       leer('ASISTENCIAS_FUTBOL', false),
     asistenciasExtra:        sheetToJSON(book, 'ASISTENCIAS_EXTRA'),
-    nominas:                 sheetToJSON(book, 'NOMINAS'),
+    nominas:                 leer('NOMINAS', false),
     gastos:                  leer('GASTOS', true),
     movimientosBancarios:    leer('MOVIMIENTOS_BANCARIOS', true),
     ampaSocios:              leer('AMPA_SOCIOS', true),
