@@ -39,7 +39,7 @@ function doGet(e) {
         break;
 
       case 'GET_ALL':
-        result = getAllData();
+        result = getAllData(e.parameter.ligero === '1');
         break;
 
       case 'APPEND':
@@ -198,8 +198,10 @@ function jsonp(callback, data) {
 // ===========================================================================
 //  LEER TODAS LAS HOJAS
 // ===========================================================================
-function getAllData() {
+function getAllData(ligero) {
   var book = ss_();
+  // Carga ligera (monitores y entrenadores): sin finanzas, banco, facturas, reservas ni AMPA
+  var leer = function(nombre, pesada) { return (ligero && pesada) ? [] : sheetToJSON(book, nombre); };
   return {
     ok:                      true,
     clientes:                sheetToJSON(book, 'CLIENTES'),
@@ -207,8 +209,8 @@ function getAllData() {
     actividades:             sheetToJSON(book, 'ACTIVIDADES'),
     preinscripciones:        sheetToJSON(book, 'PREINSCRIPCIONES'),
     inscripciones:           sheetToJSON(book, 'INSCRIPCIONES'),
-    pagos:                   sheetToJSON(book, 'PAGOS'),
-    facturas:                sheetToJSON(book, 'FACTURAS'),
+    pagos:                   leer('PAGOS', true),
+    facturas:                leer('FACTURAS', true),
     personal:                sheetToJSON(book, 'PERSONAL'),
     ausencias:               sheetToJSON(book, 'AUSENCIAS'),
     registroHorario:         sheetToJSON(book, 'REGISTRO_HORARIO'),
@@ -216,19 +218,19 @@ function getAllData() {
     asistenciasFutbol:       sheetToJSON(book, 'ASISTENCIAS_FUTBOL'),
     asistenciasExtra:        sheetToJSON(book, 'ASISTENCIAS_EXTRA'),
     nominas:                 sheetToJSON(book, 'NOMINAS'),
-    gastos:                  sheetToJSON(book, 'GASTOS'),
-    movimientosBancarios:    sheetToJSON(book, 'MOVIMIENTOS_BANCARIOS'),
-    ampaSocios:              sheetToJSON(book, 'AMPA_SOCIOS'),
-    ampaAlumnos:             sheetToJSON(book, 'AMPA_ALUMNOS'),
-    encuestasSatisfaccion:   sheetToJSON(book, 'ENCUESTAS_SATISFACCION'),
+    gastos:                  leer('GASTOS', true),
+    movimientosBancarios:    leer('MOVIMIENTOS_BANCARIOS', true),
+    ampaSocios:              leer('AMPA_SOCIOS', true),
+    ampaAlumnos:             leer('AMPA_ALUMNOS', true),
+    encuestasSatisfaccion:   leer('ENCUESTAS_SATISFACCION', true),
     solicitudes:             sheetToJSON(book, 'SOLICITUDES'),
-    bancoHistorico:          sheetToJSON(book, 'BANCO_HISTORICO'),
-    pagadoresExternos:       sheetToJSON(book, 'PAGADORES_EXTERNOS'),
+    bancoHistorico:          leer('BANCO_HISTORICO', true),
+    pagadoresExternos:       leer('PAGADORES_EXTERNOS', true),
     firmasProtocolo:         sheetToJSON(book, 'FIRMAS_PROTOCOLO'),
-    serviciosReservas:       sheetToJSON(book, 'SERVICIOS_RESERVAS'),
-    reservas:                sheetToJSON(book, 'RESERVAS'),
-    abonados:                sheetToJSON(book, 'ABONADOS'),
-    docsGasto:               sheetToJSON(book, 'DOCS_GASTO'),
+    serviciosReservas:       leer('SERVICIOS_RESERVAS', true),
+    reservas:                leer('RESERVAS', true),
+    abonados:                leer('ABONADOS', true),
+    docsGasto:               leer('DOCS_GASTO', true),
     docsPersonal:            sheetToJSON(book, 'DOCS_PERSONAL'),
   };
 }

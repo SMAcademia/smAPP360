@@ -523,7 +523,7 @@ let _arTimer      = null;   // setInterval handle
 let _arPending    = false;  // refresco pendiente (modal abierto)
 let _arWriting    = 0;      // contador de escrituras en curso
 let _arLastTs     = null;   // timestamp del último refresco OK
-const AR_INTERVAL = 30000;  // 30 s
+const AR_INTERVAL = 60000;  // 60 s (antes 30 s: con varios dispositivos abiertos las cargas se solapaban y saturaban el servidor)
 
 function _arStart() {
   if (_arTimer) return;
@@ -531,8 +531,12 @@ function _arStart() {
 }
 function _arStop() { clearInterval(_arTimer); _arTimer = null; }
 
+let _arFallos = 0;
 function _arTick() {
   if (_arWriting > 0) { _arPending = true; return; } // esperar a que termine la escritura
+  if (document.hidden) return;                       // pestaña en segundo plano: no cargar
+  if (window._gasInFlight > 0 || window._gasLoading) return;   // nunca solapar cargas
+  if (_arFallos > 0) { _arFallos--; return; }        // tras un fallo, se espera unos ciclos
   const modalOpen = document.getElementById('modal-overlay')?.classList.contains('open');
   loadAllData().then(() => {
     _arLastTs = new Date();
@@ -543,7 +547,7 @@ function _arTick() {
     } else {
       _arPending = true; // re-renderizar cuando se cierre el modal
     }
-  }).catch(() => {}); // fallos de red silenciosos
+  }).catch(() => { _arFallos = 2; }); // fallos de red silenciosos (y espera antes de reintentar)
 }
 
 function _arRerender() {
@@ -808,8 +812,11 @@ function _normPreinsc(r) {
   };
 }
 
+// Monitores y entrenadores no ven finanzas, banco ni facturas: reciben una carga ligera (menos datos = abre antes con cobertura justa)
+function _gasParams() { return (currentUser && ['MONITOR','ENTRENADOR'].includes(currentUser.rol)) ? { ligero: 1 } : {}; }
 function loadAllData() {
-  return gasRequest('GET_ALL', {}, 45000).then(raw => {
+  window._gasInFlight = (window._gasInFlight || 0) + 1;
+  return gasRequest('GET_ALL', _gasParams(), 45000).finally(() => { window._gasInFlight = Math.max(0, (window._gasInFlight || 1) - 1); }).then(raw => {
     if (!raw.ok) throw new Error(raw.error || 'Error al cargar datos');
     normalizarDB(raw);
     _arLastTs = new Date();
@@ -19150,9 +19157,22 @@ function _validateCredentials(raw, pass) {
   loginUser(match);
 }
 
+function _paginaInicio() {
+  return currentUser.rol === 'FAMILIA' ? 'portal-familia' : currentUser.rol === 'MONITOR' ? 'registro-horario' : currentUser.rol === 'ENTRENADOR' ? 'asistencias-extra' : 'dashboard';
+}
 function _gasLoaded(raw) {
   window._gasLoading = false;
   normalizarDB(raw);
+  try {   // última carga buena, para abrir al instante la próxima vez (solo cargas ligeras)
+    if (currentUser && ['MONITOR','ENTRENADOR'].includes(currentUser.rol)) { const j = JSON.stringify(raw); if (j.length < 2500000) localStorage.setItem('sm_snap_' + currentUser.id, JSON.stringify({ ts: Date.now(), j })); }
+  } catch(_) {}
+  if (window._snapUsada && currentUser) {   // ya se abrió con datos guardados: solo se refresca lo que se ve
+    window._snapUsada = false;
+    const activo2 = DB.personal.find(x => String(x.ID_MONITOR) === String(currentUser.id) && String(x.ACTIVO || '').toUpperCase().startsWith('S'));
+    if (!activo2) { logout(); return; }
+    if (!document.getElementById('modal-overlay')?.classList.contains('open')) _arRerender();
+    return;
+  }
 
   const lm = document.getElementById('login-loading');
   if (lm) lm.textContent = '';
@@ -19258,7 +19278,7 @@ function loadGasData() {
   if (lm && !lm.querySelector('button')) lm.textContent = 'Conectando con el sistema…';
   _dbg('GAS GET_ALL → intento ' + (_gasRetry + 1));
 
-  gasRequest('GET_ALL', {}, 45000)
+  gasRequest('GET_ALL', _gasParams(), 60000)
     .then(raw => {
       if (raw && raw.ok) {
         _dbg('GAS OK — personal:' + (raw.personal ? raw.personal.length : '?'));
@@ -19299,6 +19319,13 @@ function startApp() {
       applyRoleVisibility();
       // Mostrar spinner mientras GAS carga — _gasLoaded navegará cuando estén los datos
       _showAppLoading();
+      try {   // monitores/entrenadores: abrir ya con la última carga guardada y refrescar en segundo plano
+        const snap = ['MONITOR','ENTRENADOR'].includes(saved.rol) ? JSON.parse(localStorage.getItem('sm_snap_' + saved.id) || 'null') : null;
+        if (snap && snap.j && Date.now() - snap.ts < 3 * 24 * 3600 * 1000) {
+          normalizarDB(JSON.parse(snap.j)); window._snapUsada = true;
+          navigate(_paginaInicio());
+        }
+      } catch(_) { window._snapUsada = false; }
     }
   } catch(_) {}
 
