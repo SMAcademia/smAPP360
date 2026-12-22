@@ -19,6 +19,22 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 
 ---
 
+## 2026-12-22 · chat Code — Despliegue automático del Apps Script, pasos desde el móvil
+
+**Hecho**
+- `deploy-gas.yml` pasa a **clasp 3.4.1** (el login sin navegador de la 2.4.2 ya no funciona) y actualiza la implementación con `clasp update-deployment "$DEPLOYMENT_ID" --description "auto <sha>"` (crea versión nueva y la despliega; misma URL). Estos pasos sustituyen a los del 15-dic (que exigían PC).
+- Estado de los secretos `CLASPRC_JSON` y `GAS_SCRIPT_ID`: sin comprobar; el workflow nunca se ha probado de verdad.
+
+**Pendiente (Samy, desde el móvil)**
+- [ ] Activar «API de Google Apps Script» en https://script.google.com/home/usersettings
+- [ ] En https://shell.cloud.google.com: `npx @google/clasp@3.4.1 login --no-localhost`; autorizar con la cuenta propietaria del script; la página final da error: copiar su URL y pegarla en la terminal.
+- [ ] `cat ~/.clasprc.json` y copiar el resultado (no pegarlo en chats ni en el repositorio).
+- [ ] GitHub → Settings → Secrets and variables → Actions: crear `CLASPRC_JSON` (ese texto) y `GAS_SCRIPT_ID` (ID del script).
+- [ ] Antes del primer despliegue: comprobar que en el editor solo existen `Code.gs` y `appsscript.json` (`clasp push` sustituye todo el proyecto) y que su `Code.gs` no tiene cambios que falten en `main`.
+- [ ] Actions → Desplegar Apps Script → Run workflow; después revisar el resultado y que la app responde en la misma URL.
+
+---
+
 ## 2026-12-21 · chat Code — Documentación laboral del personal
 
 **Hecho**
