@@ -1,0 +1,21 @@
+name: Datos personales
+
+# Aviso automatico (no bloquea): detecta IBAN, telefonos, DNI/NIE o tokens en las lineas nuevas de cada subida.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  comprobar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Buscar datos personales en lineas nuevas
+        continue-on-error: true
+        run: |
+          BASE="${{ github.event.before || github.event.pull_request.base.sha }}"
+          NEW="${{ github.sha }}"
+          bash scripts/comprobar-datos-personales.sh "${BASE:-HEAD~1}" "$NEW"
