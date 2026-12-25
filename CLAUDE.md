@@ -13,7 +13,7 @@ Nunca incluyas, ni siquiera "de ejemplo" o "solo en una nota":
 Cómo referirse a una persona o dato: usa el **ID interno** (alumno 30, PAGOS 191, PREINSC-003, ID_MONITOR 1098) o expresiones neutras («una monitora», «una familia»). Lo mismo en mensajes de commit y descripciones de PR.
 
 ## Dónde van los datos sensibles
-- **Datos de cobro** (IBAN, Bizum): propiedades del script de Apps Script (`COM_IBAN`, `COM_IBAN_AMPA`, `COM_BIZUM`). La app los recibe en la carga de administración. No se escriben en `index.html` ni en notas.
+- **Datos de cobro** (IBAN, Bizum): hoja `CONFIG` de la hoja de cálculo (claves `COM_IBAN`, `COM_IBAN_AMPA`, `COM_BIZUM`) o, si faltan, propiedades del script de Apps Script. La app los recibe en la carga de administración. No se escriben en `index.html` ni en notas.
 - **Claves y credenciales**: secretos de GitHub o propiedades del script. Nunca en el código ni en el chat.
 - **Datos de personas**: solo en la hoja de cálculo y en Drive (sin enlace público).
 

@@ -4349,7 +4349,7 @@ function _comSecHtml(key, icono, titulo, cuerpo, badge) {
   </div>`;
 }
 
-// Datos de cobro: NO se guardan en el repositorio (es público). Vienen del Apps Script (propiedades del script
+// Datos de cobro: NO se guardan en el repositorio (es público). Vienen de la hoja CONFIG (o de las propiedades del script
 // COM_BIZUM, COM_IBAN y COM_IBAN_AMPA) y se cargan con el resto de datos de administración.
 const _COM_SIN_CONFIG = '[SIN CONFIGURAR: avisa a administración]';
 let _COM_BIZUM     = _COM_SIN_CONFIG;
@@ -4367,7 +4367,7 @@ function modalDatosCobro() {
   const l = _cobroLocal();
   const val = (k, actual) => esc(l[k] || (actual !== _COM_SIN_CONFIG ? actual : ''));
   openModal('Datos de cobro', `
-    <p style="font-size:13px;color:var(--text2);margin-top:0">Se usan en los mensajes de cobro a las familias. Se guardan <strong>solo en este dispositivo</strong> (no en el repositorio). Lo definitivo es crear las propiedades <code>COM_IBAN</code>, <code>COM_IBAN_AMPA</code> y <code>COM_BIZUM</code> en el Apps Script.</p>
+    <p style="font-size:13px;color:var(--text2);margin-top:0">Se usan en los mensajes de cobro a las familias. Se guardan <strong>solo en este dispositivo</strong> (no en el repositorio). Lo mejor es rellenarlos en la hoja <strong>CONFIG</strong> de la hoja de cálculo (valen para todos los dispositivos); lo que esté allí manda sobre lo guardado aquí.</p>
     <div class="form-grid" style="grid-template-columns:1fr">
       <div class="field"><label>IBAN de SM Academia</label><input id="cob-iban" class="upper" value="${val('COM_IBAN', _COM_IBAN)}" autocomplete="off"></div>
       <div class="field"><label>IBAN del AMPA (solo Escaleritas)</label><input id="cob-iban-ampa" class="upper" value="${val('COM_IBAN_AMPA', _COM_IBAN_AMPA)}" autocomplete="off"></div>

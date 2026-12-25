@@ -238,16 +238,25 @@ function getAllData(ligero) {
   };
 }
 
-// Datos de cobro que se envian a las familias. Se guardan SOLO en las propiedades del script
-// (Configuracion del proyecto > Propiedades del script): COM_IBAN, COM_IBAN_AMPA y COM_BIZUM.
-// Nunca se escriben en el repositorio (es publico). Solo se devuelven en la carga de administracion.
+// Datos de cobro que se envian a las familias. NO se escriben nunca en el repositorio (es publico).
+// Se leen de la hoja CONFIG (columnas CLAVE y VALOR: COM_IBAN, COM_IBAN_AMPA, COM_BIZUM), que se
+// puede editar desde la app de Google Sheets en el movil. Si falta un valor, se usa la propiedad
+// del script con el mismo nombre (Configuracion del proyecto > Propiedades del script).
+// Solo se devuelven en la carga de administracion.
 function configCobro_() {
-  var p = PropertiesService.getScriptProperties();
-  return {
-    COM_IBAN:      p.getProperty('COM_IBAN')      || '',
-    COM_IBAN_AMPA: p.getProperty('COM_IBAN_AMPA') || '',
-    COM_BIZUM:     p.getProperty('COM_BIZUM')     || ''
-  };
+  var out = { COM_IBAN: '', COM_IBAN_AMPA: '', COM_BIZUM: '' };
+  var props = PropertiesService.getScriptProperties();
+  Object.keys(out).forEach(function(k) { out[k] = props.getProperty(k) || ''; });
+  try {
+    var sh = ss_().getSheetByName('CONFIG');
+    if (sh && sh.getLastRow() > 1) {
+      sh.getRange(2, 1, sh.getLastRow() - 1, 2).getDisplayValues().forEach(function(r) {
+        var k = String(r[0]).trim(), v = String(r[1]).trim();
+        if (v && Object.prototype.hasOwnProperty.call(out, k)) out[k] = v;
+      });
+    }
+  } catch (e) {}
+  return out;
 }
 
 // Ejecutar UNA VEZ desde el editor GAS para convertir campos de dinero de texto a número.
