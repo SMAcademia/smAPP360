@@ -13,12 +13,13 @@ Nunca incluyas, ni siquiera "de ejemplo" o "solo en una nota":
 Cómo referirse a una persona o dato: usa el **ID interno** (alumno 30, PAGOS 191, PREINSC-003, ID_MONITOR 1098) o expresiones neutras («una monitora», «una familia»). Lo mismo en mensajes de commit y descripciones de PR.
 
 ## Dónde van los datos sensibles
-- **Datos de cobro** (IBAN, Bizum): hoja `CONFIG` de la hoja de cálculo (claves `COM_IBAN`, `COM_IBAN_AMPA`, `COM_BIZUM`) o, si faltan, propiedades del script de Apps Script. La app los recibe en la carga de administración. No se escriben en `index.html` ni en notas.
+- **Datos de cobro y del emisor de facturas** (IBAN, Bizum, NIF, nombre y domicilio fiscal, correo del director): hoja `CONFIG` de la hoja de cálculo (claves `COM_IBAN`, `COM_IBAN_AMPA`, `COM_BIZUM`, `EMISOR_NIF`, `EMISOR_NOMBRE`, `EMISOR_DOMICILIO`, `EMAIL_DIRECTOR`) o, si faltan, propiedades del script de Apps Script. La app los recibe en la carga de administración. No se escriben en `index.html`, `Code.gs` ni notas.
 - **Claves y credenciales**: secretos de GitHub o propiedades del script. Nunca en el código ni en el chat.
+- **Nada de datos reales en el código, ni como ejemplo, datos de prueba o planes de migración con listas de personas**: usa IDs y lee los nombres de los datos cargados (`DB.*`). Los correos de ejemplo van con dominios como `ejemplo.com`.
 - **Datos de personas**: solo en la hoja de cálculo y en Drive (sin enlace público).
 
 ## Antes de subir
-1. Repasa el diff buscando datos personales o bancarios. El flujo `Datos personales` de GitHub Actions avisa si detecta IBAN, teléfonos o DNI en líneas nuevas (es un apoyo, no sustituye tu revisión).
+1. Repasa el diff buscando datos personales o bancarios. El flujo `Datos personales` de GitHub Actions avisa si detecta IBAN, teléfonos, DNI/NIE/CIF, correos o tokens en líneas nuevas (es un apoyo, no sustituye tu revisión).
 2. Si detectas que se ha publicado algo así, **avisa al propietario de inmediato** y no lo repitas en el chat, en commits ni en notas.
 
 ## Normas de trabajo
