@@ -16113,6 +16113,12 @@ window._reoInglesEjecutar = async function() {
 // ══════════════════════════════════════════════════════════════════════════
 //  MIGRACIÓN DE ACTIVIDADES — SEPTIEMBRE 2026
 // ══════════════════════════════════════════════════════════════════════════
+// Nombre del alumno de una inscripción, tomado de los datos cargados (no se escriben nombres en el código).
+function _alumnoDeInsc(inscId) {
+  const ins = (DB.inscripciones||[]).find(i => String(i.ID_INSCRIPCION||i.ID||'') === String(inscId));
+  const alu = ins ? (DB.alumnos||[]).find(a => String(a.ID_ALUMNO) === String(ins.ID_ALUMNO)) : null;
+  return alu ? `${alu.NOMBRE||''} ${alu.APELLIDOS||''}`.trim() : String(inscId);
+}
 window._migracionOct26Preview = function() {
   const hoy = new Date().toISOString().slice(0, 10);
 
@@ -16124,20 +16130,20 @@ window._migracionOct26Preview = function() {
   ];
 
   const REASIGNAR = [
-    { inscId: 'INSC-056', alumno: '[nombre retirado]',       de: 'Baloncesto G1',   a: 'Baloncesto G2 (Ma/Ju)',   actId: 23 },
-    { inscId: 'INSC-110', alumno: '[nombre retirado]',    de: 'Baloncesto G1',   a: 'Baloncesto G2 (Ma/Ju)',   actId: 23 },
-    { inscId: 'INSC-057', alumno: '[nombre retirado]',       de: 'Multideporte G2', a: 'Multideporte G1 (Lu/Mi)', actId: 12 },
-    { inscId: 'INSC-062', alumno: '[nombre retirado]',     de: 'Multideporte G2', a: 'Multideporte G1 (Lu/Mi)', actId: 12 },
-    { inscId: 'INSC-065', alumno: '[nombre retirado]',    de: 'Multideporte G2', a: 'Multideporte G1 (Lu/Mi)', actId: 12 },
-    { inscId: 'INSC-080', alumno: 'Eyra Lucía Santana',      de: 'Multideporte G2', a: 'Multideporte G1 (Lu/Mi)', actId: 12 },
-    { inscId: 'INSC-093', alumno: '[nombre retirado]',  de: 'Multideporte G2', a: 'Multideporte G1 (Lu/Mi)', actId: 12 },
-    { inscId: 'INSC-101', alumno: '[nombre retirado]',    de: 'Multideporte G2', a: 'Multideporte G1 (Lu/Mi)', actId: 12 },
+    { inscId: 'INSC-056', alumno: _alumnoDeInsc('INSC-056'),       de: 'Baloncesto G1',   a: 'Baloncesto G2 (Ma/Ju)',   actId: 23 },
+    { inscId: 'INSC-110', alumno: _alumnoDeInsc('INSC-110'),    de: 'Baloncesto G1',   a: 'Baloncesto G2 (Ma/Ju)',   actId: 23 },
+    { inscId: 'INSC-057', alumno: _alumnoDeInsc('INSC-057'),       de: 'Multideporte G2', a: 'Multideporte G1 (Lu/Mi)', actId: 12 },
+    { inscId: 'INSC-062', alumno: _alumnoDeInsc('INSC-062'),     de: 'Multideporte G2', a: 'Multideporte G1 (Lu/Mi)', actId: 12 },
+    { inscId: 'INSC-065', alumno: _alumnoDeInsc('INSC-065'),    de: 'Multideporte G2', a: 'Multideporte G1 (Lu/Mi)', actId: 12 },
+    { inscId: 'INSC-080', alumno: _alumnoDeInsc('INSC-080'),      de: 'Multideporte G2', a: 'Multideporte G1 (Lu/Mi)', actId: 12 },
+    { inscId: 'INSC-093', alumno: _alumnoDeInsc('INSC-093'),  de: 'Multideporte G2', a: 'Multideporte G1 (Lu/Mi)', actId: 12 },
+    { inscId: 'INSC-101', alumno: _alumnoDeInsc('INSC-101'),    de: 'Multideporte G2', a: 'Multideporte G1 (Lu/Mi)', actId: 12 },
   ];
 
   const BAJAS = [
-    { inscId: 'INSC-073', alumno: '[nombre retirado]', motivo: 'Ya inscrito en Multideporte G1 — duplicado' },
-    { inscId: 'INSC-060', alumno: '[nombre retirado]', motivo: 'Actividad eliminada: Herramientas IA' },
-    { inscId: 'INSC-071', alumno: '[nombre retirado]',   motivo: 'Actividad eliminada: Herramientas IA' },
+    { inscId: 'INSC-073', alumno: _alumnoDeInsc('INSC-073'), motivo: 'Ya inscrito en Multideporte G1 — duplicado' },
+    { inscId: 'INSC-060', alumno: _alumnoDeInsc('INSC-060'), motivo: 'Actividad eliminada: Herramientas IA' },
+    { inscId: 'INSC-071', alumno: _alumnoDeInsc('INSC-071'),   motivo: 'Actividad eliminada: Herramientas IA' },
   ];
 
   const rowStyle = 'padding:6px 0;border-bottom:1px solid var(--border2);font-size:12px;display:flex;gap:10px;align-items:baseline';
