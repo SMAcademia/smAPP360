@@ -13,11 +13,24 @@ var NUMERIC_COLS_RE_ = /^(PRECIO|DESCUENTO|IMPORTE|TOTAL|HORAS|SUELDO|COSTE|AHOR
 // ---------------------------------------------------------------------------
 var EMAIL_EMPRESA = {
   direccion:    'direccion@sm-academia.com',          // canal oficial + denuncia
-  director:     '[correo retirado]',   // dirección personal
-  futbol:       '[correo retirado]',        // academia fútbol
-  extraescolar: '[correo retirado]', // desuso
+  // Correo del director (respuestas a familias): NO se escribe en el repositorio. Se lee de la hoja CONFIG
+  // (clave EMAIL_DIRECTOR); si falta, se usa el canal oficial.
+  get director() { return configValor_('EMAIL_DIRECTOR') || this.direccion; },
   asesoria:     'info@vgasesoria.es',
 };
+
+// Un valor de la hoja CONFIG (columnas CLAVE y VALOR).
+function configValor_(clave) {
+  try {
+    var sh = ss_().getSheetByName('CONFIG');
+    if (!sh || sh.getLastRow() < 2) return '';
+    var filas = sh.getRange(2, 1, sh.getLastRow() - 1, 2).getDisplayValues();
+    for (var i = 0; i < filas.length; i++) {
+      if (String(filas[i][0]).trim() === clave) return String(filas[i][1]).trim();
+    }
+  } catch (e) {}
+  return '';
+}
 
 function ss_() {
   return SpreadsheetApp.openById(SPREADSHEET_ID);
@@ -239,12 +252,13 @@ function getAllData(ligero) {
 }
 
 // Datos de cobro que se envian a las familias. NO se escriben nunca en el repositorio (es publico).
-// Se leen de la hoja CONFIG (columnas CLAVE y VALOR: COM_IBAN, COM_IBAN_AMPA, COM_BIZUM), que se
+// Se leen de la hoja CONFIG (columnas CLAVE y VALOR: COM_IBAN, COM_IBAN_AMPA, COM_BIZUM y los datos del emisor de
+// facturas EMISOR_NIF, EMISOR_NOMBRE, EMISOR_DOMICILIO), que se
 // puede editar desde la app de Google Sheets en el movil. Si falta un valor, se usa la propiedad
 // del script con el mismo nombre (Configuracion del proyecto > Propiedades del script).
 // Solo se devuelven en la carga de administracion.
 function configCobro_() {
-  var out = { COM_IBAN: '', COM_IBAN_AMPA: '', COM_BIZUM: '' };
+  var out = { COM_IBAN: '', COM_IBAN_AMPA: '', COM_BIZUM: '', EMISOR_NIF: '', EMISOR_NOMBRE: '', EMISOR_DOMICILIO: '' };
   var props = PropertiesService.getScriptProperties();
   Object.keys(out).forEach(function(k) { out[k] = props.getProperty(k) || ''; });
   try {

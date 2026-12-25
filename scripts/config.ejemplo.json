@@ -2,27 +2,27 @@
   "cuentas": [
     {
       "host": "imap.gmail.com",
-      "user": "[correo retirado]",
+      "user": "tu_correo_1@gmail.com",
       "password": "xxxx xxxx xxxx xxxx"
     },
     {
       "host": "imap-mail.outlook.com",
-      "user": "[correo retirado]",
+      "user": "tu_correo_2@outlook.es",
       "password": "tu-contraseña-normal"
     },
     {
       "host": "imap-mail.outlook.com",
-      "user": "[correo retirado]",
+      "user": "tu_correo_3@outlook.es",
       "password": "tu-contraseña-normal"
     },
     {
       "host": "imap.titan.email",
-      "user": "direccion@sm-academia.com",
+      "user": "buzon_1@tu-dominio.com",
       "password": "tu-contraseña-normal"
     },
     {
       "host": "imap.titan.email",
-      "user": "[correo retirado]",
+      "user": "buzon_2@tu-dominio.com",
       "password": "tu-contraseña-normal"
     }
   ],

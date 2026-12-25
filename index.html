@@ -497,9 +497,13 @@ tr:hover td{background:#f8f8f8}
 const GAS_URL  = 'https://script.google.com/macros/s/AKfycbzRPAbr64l1xmFBhMIKxQoovkNCFCQEVOZ7zoUT_M0HqfLuqysdak-gPBgmGkqCCNfueQ/exec';
 const APP_VER  = '2.0';
 const CURSO    = '2026-2027';
-const NIF_EMISOR       = '[NIF retirado]';
-const NOMBRE_EMISOR    = 'ANTONIO SAMUEL MARTÍN RIVERA';
-const DOMICILIO_EMISOR = '[domicilio retirado]';
+// Datos del emisor de las facturas: NO se guardan en el repositorio (es público). Vienen de la hoja CONFIG
+// (EMISOR_NIF, EMISOR_NOMBRE, EMISOR_DOMICILIO) en la carga de administración.
+let NIF_EMISOR       = '';
+let NOMBRE_EMISOR    = '';
+let DOMICILIO_EMISOR = '';
+function _emisorOk() { return !!(NIF_EMISOR && NOMBRE_EMISOR && DOMICILIO_EMISOR); }
+const _EMISOR_FALTA = 'Faltan los datos del emisor (NIF, nombre y domicilio) en la hoja CONFIG: no se pueden emitir ni anular facturas hasta configurarlos.';
 
 // ── Google Identity Services ──────────────────────────────────────────────
 // Obtén tu Client ID en console.cloud.google.com → APIs → Credenciales → OAuth 2.0
@@ -4358,7 +4362,10 @@ let _COM_IBAN_AMPA = _COM_SIN_CONFIG;   // concepto: nombre+apellidos+curso del 
 function _cobroLocal() { try { return JSON.parse(localStorage.getItem('sm_cobro_cfg') || '{}') || {}; } catch(_) { return {}; } }
 function _aplicarConfigCobro(cfg) {
   const loc = _cobroLocal();   // lo guardado en este dispositivo solo completa lo que el servidor no tenga
-  cfg = { COM_BIZUM: loc.COM_BIZUM, COM_IBAN: loc.COM_IBAN, COM_IBAN_AMPA: loc.COM_IBAN_AMPA, ...Object.fromEntries(Object.entries(cfg || {}).filter(([, v]) => v)) };
+  cfg = { COM_BIZUM: loc.COM_BIZUM, COM_IBAN: loc.COM_IBAN, COM_IBAN_AMPA: loc.COM_IBAN_AMPA, ...Object.fromEntries(Object.entries(cfg || {}).filter(([, v]) => v)) };   // el emisor solo viene del servidor
+  if (cfg.EMISOR_NIF)       NIF_EMISOR       = String(cfg.EMISOR_NIF);
+  if (cfg.EMISOR_NOMBRE)    NOMBRE_EMISOR    = String(cfg.EMISOR_NOMBRE);
+  if (cfg.EMISOR_DOMICILIO) DOMICILIO_EMISOR = String(cfg.EMISOR_DOMICILIO);
   if (cfg.COM_BIZUM)     _COM_BIZUM     = String(cfg.COM_BIZUM);
   if (cfg.COM_IBAN)      _COM_IBAN      = String(cfg.COM_IBAN);
   if (cfg.COM_IBAN_AMPA) _COM_IBAN_AMPA = String(cfg.COM_IBAN_AMPA);
@@ -7006,6 +7013,7 @@ function _pmFiltrar() {
 }
 
 async function anularPago(pagoId) {
+  if (!_emisorOk()) { showToast(_EMISOR_FALTA, 'error'); return; }
   const p = DB.pagos.find(x => String(x.ID_PAGO||x.ID||'') === String(pagoId));
   if (!p) { showToast('Pago no encontrado', 'error'); return; }
   const alu    = DB.alumnos.find(a => String(a.ID_ALUMNO) === String(p.ID_ALUMNO));
@@ -9611,6 +9619,7 @@ function calcTotalFac() {
 }
 
 async function _autoCrearFactura(pagosArg, pagoIdsArg) {
+  if (!_emisorOk()) throw new Error(_EMISOR_FALTA);
   // Normalizar a arrays (compatibilidad con llamadas con objeto único)
   const pagos   = Array.isArray(pagosArg) ? pagosArg : [pagosArg];
   const pagoIds = Array.isArray(pagoIdsArg) ? pagoIdsArg : [pagoIdsArg];
@@ -9916,6 +9925,7 @@ async function _ejecutarReparacion(repairs) {
 }
 
 async function saveFactura(isNew, id) {
+  if (!_emisorOk()) { showToast(_EMISOR_FALTA, 'error'); return; }
   let cliId       = document.getElementById('fac-cli')?.value||'';
   let cliLibre    = document.getElementById('fac-cli-libre')?.value?.trim()||'';
   if (cliId.startsWith('PE:')) {   // pagador externo elegido en el desplegable de clientes
@@ -10031,6 +10041,7 @@ function modalAnularFactura(f) {
 }
 
 async function confirmarAnulacion(originalId) {
+  if (!_emisorOk()) { showToast(_EMISOR_FALTA, 'error'); return; }
   const motivo = (document.getElementById('anu-motivo')?.value || '').trim();
   if (!motivo) { showToast('Indica el motivo de anulación', 'error'); return; }
 
@@ -11315,7 +11326,7 @@ async function _firmaAnalizarPDF(bytes, regla) {
 
 function _docsEmpresaFirmante() {
   const a = (DB.personal||[]).find(x => String(x.ROL||'').toUpperCase() === 'ADMIN' && x.DNI) || (DB.personal||[]).find(x => String(x.ROL||'').toUpperCase() === 'ADMIN') || {};
-  return { nombre: [a.NOMBRE, a.APELLIDOS].filter(Boolean).join(' ') || 'ANTONIO SAMUEL MARTIN RIVERA', nif: a.DNI || '[NIF retirado]' };
+  return { nombre: [a.NOMBRE, a.APELLIDOS].filter(Boolean).join(' ') || NOMBRE_EMISOR, nif: a.DNI || NIF_EMISOR };
 }
 let _docsAnalizando = false; const _docsIntentados = new Set();   // un documento se intenta analizar una vez por sesión (evita bucles de escritura)
 function _docsPendientesAnalisis(forzar) {
@@ -17865,9 +17876,10 @@ function testGAS() {
 
 function testEmailJS() {
   const el = document.getElementById('ejs-test-result');
+  if (!currentUser?.email) { if (el) el.innerHTML = '<span style="color:var(--red)">✗ Tu usuario no tiene correo: añádelo en Configuración → Mis datos personales</span>'; return; }
   if(el) el.textContent = 'Enviando…';
   sendEmail(EMAILJS_TPL_CONFIRMACION, {
-    to_email: currentUser?.email || '[correo retirado]',
+    to_email: currentUser?.email || '',
     to_name:  currentUser?.nombre || 'Test',
     alumno:   'Prueba',
   })

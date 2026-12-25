@@ -29,11 +29,11 @@ jobs:
 
           # ── Cuentas Outlook (JSON array) ──────────────────────────────────
           # Genera App Password en: account.microsoft.com → Seguridad → Contraseñas de aplicación
-          # Formato: [{"user":"[correo retirado]","password":"xxxx"},...]
+          # Formato: [{"user":"usuario@ejemplo.com","password":"xxxx"},...]
           OUTLOOK_ACCOUNTS:   ${{ secrets.OUTLOOK_ACCOUNTS }}
 
           # ── Cuentas dominio propio (JSON array) ───────────────────────────
-          # Formato: [{"host":"imap.gmail.com","user":"direccion@sm-academia.com","password":"xxxx"},...]
+          # Formato: [{"host":"imap.gmail.com","user":"usuario@ejemplo.com","password":"xxxx"},...]
           CUSTOM_ACCOUNTS:    ${{ secrets.CUSTOM_ACCOUNTS }}
 
           # ── Google Drive Service Account ──────────────────────────────────
