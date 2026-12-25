@@ -870,7 +870,7 @@ function normalizarDB(raw) {
   try {
     if (currentUser && ['ADMIN','COORDINADOR'].includes(currentUser.rol) && _cobroSinConfigurar() && !window._avisoCobro) {
       window._avisoCobro = true;
-      setTimeout(() => showToast('Faltan los datos de cobro (IBAN y Bizum) en las propiedades del Apps Script: los mensajes de cobro saldrán con un aviso en su lugar.', 'error'), 2500);
+      setTimeout(() => { if (_cobroSinConfigurar()) { showToast('Faltan los datos de cobro (IBAN y Bizum). Introdúcelos para que los mensajes de cobro salgan bien.', 'error'); try { modalDatosCobro(); } catch(_) {} } }, 2500);
     }
   } catch(_) {}
   DB.clientes             = raw.clientes             || [];
@@ -4355,13 +4355,37 @@ const _COM_SIN_CONFIG = '[SIN CONFIGURAR: avisa a administración]';
 let _COM_BIZUM     = _COM_SIN_CONFIG;
 let _COM_IBAN      = _COM_SIN_CONFIG;
 let _COM_IBAN_AMPA = _COM_SIN_CONFIG;   // concepto: nombre+apellidos+curso del alumno
+function _cobroLocal() { try { return JSON.parse(localStorage.getItem('sm_cobro_cfg') || '{}') || {}; } catch(_) { return {}; } }
 function _aplicarConfigCobro(cfg) {
-  cfg = cfg || {};
+  const loc = _cobroLocal();   // lo guardado en este dispositivo solo completa lo que el servidor no tenga
+  cfg = { COM_BIZUM: loc.COM_BIZUM, COM_IBAN: loc.COM_IBAN, COM_IBAN_AMPA: loc.COM_IBAN_AMPA, ...Object.fromEntries(Object.entries(cfg || {}).filter(([, v]) => v)) };
   if (cfg.COM_BIZUM)     _COM_BIZUM     = String(cfg.COM_BIZUM);
   if (cfg.COM_IBAN)      _COM_IBAN      = String(cfg.COM_IBAN);
   if (cfg.COM_IBAN_AMPA) _COM_IBAN_AMPA = String(cfg.COM_IBAN_AMPA);
 }
+function modalDatosCobro() {
+  const l = _cobroLocal();
+  const val = (k, actual) => esc(l[k] || (actual !== _COM_SIN_CONFIG ? actual : ''));
+  openModal('Datos de cobro', `
+    <p style="font-size:13px;color:var(--text2);margin-top:0">Se usan en los mensajes de cobro a las familias. Se guardan <strong>solo en este dispositivo</strong> (no en el repositorio). Lo definitivo es crear las propiedades <code>COM_IBAN</code>, <code>COM_IBAN_AMPA</code> y <code>COM_BIZUM</code> en el Apps Script.</p>
+    <div class="form-grid" style="grid-template-columns:1fr">
+      <div class="field"><label>IBAN de SM Academia</label><input id="cob-iban" class="upper" value="${val('COM_IBAN', _COM_IBAN)}" autocomplete="off"></div>
+      <div class="field"><label>IBAN del AMPA (solo Escaleritas)</label><input id="cob-iban-ampa" class="upper" value="${val('COM_IBAN_AMPA', _COM_IBAN_AMPA)}" autocomplete="off"></div>
+      <div class="field"><label>Bizum</label><input id="cob-bizum" value="${val('COM_BIZUM', _COM_BIZUM)}" autocomplete="off"></div>
+    </div>`,
+    `<button class="btn btn-secondary" onclick="closeModal()">Cancelar</button>
+     <button class="btn btn-primary" onclick="guardarDatosCobro()">Guardar</button>`);
+}
+function guardarDatosCobro() {
+  const g = id => (document.getElementById(id)?.value || '').trim();
+  const cfg = { COM_IBAN: g('cob-iban'), COM_IBAN_AMPA: g('cob-iban-ampa'), COM_BIZUM: g('cob-bizum') };
+  try { localStorage.setItem('sm_cobro_cfg', JSON.stringify(cfg)); } catch(_) { showToast('No se pudo guardar en este dispositivo', 'error'); return; }
+  _aplicarConfigCobro({});
+  closeModal();
+  showToast('Datos de cobro guardados en este dispositivo');
+}
 function _cobroSinConfigurar() { return _COM_IBAN === _COM_SIN_CONFIG || _COM_BIZUM === _COM_SIN_CONFIG; }
+try { _aplicarConfigCobro({}); } catch(_) {}   // lo guardado en este dispositivo vale desde el primer momento
 
 const _COM_TIPOS = {
   COBRO:            { label: 'Cobro mensual',              icon: '💶', needsMes: true,  needsFinanciero: true  },
@@ -17690,6 +17714,12 @@ function configuracion() {
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start">
         ${cardDatos}
         ${cardPassword}
+      </div>
+
+      <div class="card">
+        <div class="card-title">Datos de cobro (IBAN y Bizum)</div>
+        <p style="font-size:13px;color:var(--text2);margin:0 0 10px">${_cobroSinConfigurar() ? 'Faltan por configurar.' : 'Configurados.'} Aparecen en los mensajes de cobro a las familias.</p>
+        <button class="btn btn-secondary" onclick="modalDatosCobro()">Editar datos de cobro</button>
       </div>
 
       <div style="border-top:2px solid var(--border);padding-top:4px">
