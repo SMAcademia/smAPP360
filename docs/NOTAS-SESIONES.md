@@ -10,6 +10,9 @@ Un cambio dejó a las monitoras sin acceso (pantalla de carga infinita). Para qu
 3. **Avisar a Samy antes de subir cambios que toquen el arranque, el login o la carga de datos**, para que decida el momento y no sea en horario de trabajo. Indicar si requieren redesplegar el Apps Script.
 4. Toda lógica nueva que se ejecute al arrancar o al pintar debe ir protegida con `try/catch` para que un fallo no deje la app en la pantalla de carga.
 
+## Datos que NO se escriben en este archivo (repositorio público)
+Nombres o apellidos de alumnos, familias, monitores o personas de preinscripciones; teléfonos, correos, IBAN, números de Bizum, DNI/NIF, contraseñas y claves. Para referirse a una persona se usa el ID (alumno 30, PAGOS 191, PREINSC-003) o «una monitora». Los datos de cobro viven en la configuración de la app, no aquí. (Limpieza hecha el 25-dic tras un aviso: se han retirado de las entradas antiguas los nombres de alumnos, de una persona de preinscripciones y de una monitora, y el IBAN y el Bizum.)
+
 ## Quién lleva qué
 | Chat | Se ocupa de | No toca |
 |---|---|---|
@@ -87,7 +90,7 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 
 **Hecho**
 - «Generar masivo» incluía el **BONO 10 USOS de Escaleritas** (solo excluía el de Atlántida) y también días sueltos. Ahora **ningún bono ni inscripción de pago único** (TIPO_PRECIO PAGO_ÚNICO: bonos, días sueltos, campus) entra en la mensualidad, en ningún centro; tampoco en la proyección de Análisis. Un alumno con bono + temprana paga solo la temprana; con bono solo, no se genera pago.
-- Datos: los pagos pendientes de bono creados hoy por esa causa (PAGOS 191, alumno 30 El [nombre retirado]; 196, alumno 48 [nombre retirado]) se han marcado **ANULADO** (no borrados). Nada más se ha tocado en PAGOS.
+- Datos: los pagos pendientes de bono creados hoy por esa causa (PAGOS 191, alumno 30; 196, alumno 48) se han marcado **ANULADO** (no borrados). Nada más se ha tocado en PAGOS.
 
 ---
 
@@ -106,7 +109,7 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 - **Media mensualidad** (familias marcadas con MEDIO_MES): cada servicio de Atlántida a la mitad por separado, incluido **fútbol a 12,50 €** (temprana 13,50, tardía 13,50, completo 39,50 €). Sin pack, hermanos ni bono.
 - **Modal de pago:** los packs de Atlántida (Completo 70, Conciliación 50, Fútbol+Tardía 45) se reparten entre sus inscripciones en proporción a su precio para que los pagos sumen el pack (completo: 23,92 + 23,92 + 22,16 = 70).
 - Las actividades desactivadas (p. ej. la tardía de Escaleritas) no se cobran ni cuentan en la proyección.
-- Cuenta de cobro de Atlántida en WhatsApp y correo: **SM Academia [dato bancario retirado] + Bizum [dato bancario retirado]**; el IBAN del AMPA (…0054) solo se usa para Escaleritas.
+- Cuenta de cobro de Atlántida en WhatsApp y correo: **cuenta de SM Academia (IBAN y Bizum: ver la configuración de la app, no se anotan aquí)**; el IBAN del AMPA solo se usa para Escaleritas.
 
 ---
 
@@ -139,11 +142,11 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 ## 2026-12-15 (5) · chat Code — Revisión del estado
 
 **Hecho**
-- [x] Fila duplicada de PREINSC-003 ([nombre retirado]) eliminada de PREINSCRIPCIONES a petición de Samy; quedan PREINSC-001 a 004 una vez cada una.
+- [x] Fila duplicada de PREINSC-003 (datos de una persona real, retirados de esta nota) eliminada de PREINSCRIPCIONES a petición de Samy; quedan PREINSC-001 a 004 una vez cada una.
 - Comprobación de solo lectura de los IDs: las altas hechas en lote **antes** del redespliegue del 15-dic llevan el formato antiguo (`INSCRIPCIONES-0215`…`0299`, `ASISTENCIAS_FUTBOL-0094`…`0097`). Son únicos y funcionan; **no se renombran** porque PAGOS y otras hojas los referencian. Desde el redespliegue, el lote genera `INSC-NNN` / `AF-NNN` y sigue la numeración de las filas con el formato correcto.
 
 **Pendiente (comprobar con datos reales)**
-- [ ] Que [nombre retirado] fiche la entrada de la tarde con la versión 2.4.4 (recargar la app). Si falla, anotar el mensaje exacto.
+- [ ] Que la monitora afectada fiche la entrada de la tarde con la versión 2.4.4 (recargar la app). Si falla, anotar el mensaje exacto.
 - [ ] Próxima preinscripción real: teléfono `+34 …` como texto, sin duplicados, ID `PREINSC-NNN`.
 - [ ] Prueba de una reserva pública para confirmar que llega el correo de confirmación.
 - [ ] Generar los pagos pendientes de diciembre y cargar después el PDF del extracto en Banco.
@@ -153,7 +156,7 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 ## 2026-12-15 (4) · chat Code — Fichaje de mañana y tarde el mismo día
 
 **Hecho**
-- [nombre retirado] no podía fichar la entrada de la tarde: tras cerrar el turno de la mañana, la pantalla dejaba **desactivado** el botón de entrada («Jornada completa») y `ficharEntrada` rechazaba con «Ya tienes un fichaje activo hoy». Además, el registro solo admitía una pareja entrada/salida por día.
+- Una monitora no podía fichar la entrada de la tarde: tras cerrar el turno de la mañana, la pantalla dejaba **desactivado** el botón de entrada («Jornada completa») y `ficharEntrada` rechazaba con «Ya tienes un fichaje activo hoy». Además, el registro solo admitía una pareja entrada/salida por día.
 - Ahora se admiten **varios turnos al día**: las filas ENTRADA/SALIDA se emparejan por hora; solo bloquea un turno abierto (entrada sin salida). Las horas de hoy suman todos los turnos. Una doble pulsación ya no crea filas repetidas (entradas/salidas a ≤ 2 min se tratan como duplicadas) y hay un seguro contra doble clic.
 - La fecha de «hoy» al fichar usa la hora de Canarias (antes UTC).
 - No se ha modificado ninguna fila de REGISTRO_HORARIO; las filas duplicadas antiguas (RH-162/163/164, RH-174/175, RH-183/184…) siguen en la hoja pero la app ya no las cuenta dos veces.
@@ -178,7 +181,7 @@ Frontera: el contrato del `doPost` (acción `NUEVA_PREINSCRIPCION`, también ace
 
 **Hecho**
 - **Preinscripciones con datos vacíos en la app:** la pantalla leía columnas antiguas (`ID`, `FECHA_SOLICITUD`, `NOMBRE_TUTOR`, `EMAIL_TUTOR`, `TELÉFONO_TUTOR`…) y la hoja usa `ID_PREINSCRIPCION`, `FECHA`, `*_TUTOR1`, `TELEFONO_TUTOR1`, `ACTIVIDADES`, `OBSERVACIONES`. Los datos **sí llegaban bien a la hoja**; faltaba el ID en los botones Confirmar, Rechazar y Ver. Corregido con un alias al cargar (`_normPreinsc`) y la alta manual escribe ya con las columnas reales. El plugin no necesita cambios.
-- **Fila duplicada (PREINSC-003, [nombre retirado], dos filas con el mismo ID):** dos envíos casi simultáneos calculaban el mismo ID. `nuevaPreinscripcion` ahora trabaja con candado (`LockService`). **Requiere redesplegar el Apps Script.** La fila duplicada ya existente no se ha tocado: hay que borrar una a mano en la hoja.
+- **Fila duplicada (PREINSC-003, dos filas con el mismo ID):** dos envíos casi simultáneos calculaban el mismo ID. `nuevaPreinscripcion` ahora trabaja con candado (`LockService`). **Requiere redesplegar el Apps Script.** La fila duplicada ya existente no se ha tocado: hay que borrar una a mano en la hoja.
 - **Despliegue automático del Apps Script:** nuevo `.github/workflows/deploy-gas.yml`. Al cambiar `scripts/Code.gs` o `scripts/appsscript.json` en `main`, sube el código con `clasp` y actualiza la implementación `AKfycbzRPAbr…` (misma URL). Necesita dos secretos de GitHub (ver abajo).
 
 **Pendiente (Samy, una sola vez, desde el PC)**
