@@ -23,6 +23,7 @@ Cómo referirse a una persona o dato: usa el **ID interno** (alumno 30, PAGOS 19
 2. Si detectas que se ha publicado algo así, **avisa al propietario de inmediato** y no lo repitas en el chat, en commits ni en notas.
 
 ## Normas de trabajo
+- **Puente con Notion.** Al empezar cada sesión, lee en Notion la página «Centro de trabajo SM (Claude)»: reglas, datos confirmados y tareas Pendientes con Para = Code. Al terminar, anota el Resultado, cambia el Estado y crea tareas para WordPress o Samy si les toca algo. No copies su contenido al repositorio.
 - Se trabaja y se sube en `main`. No crear PR si no se pide.
 - Antes de subir cambios que toquen el arranque, el login o la carga de datos: probar el acceso con rol ADMIN, MONITOR y AMPA, y avisar al propietario.
 - El chat de WordPress y el de la app comparten `docs/NOTAS-SESIONES.md` (la regla de arriba también aplica ahí).
