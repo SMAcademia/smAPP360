@@ -866,6 +866,13 @@ async function _activarInscripcionesPendientes() {
 }
 
 function normalizarDB(raw) {
+  try { _aplicarConfigCobro(raw && raw.config); } catch(_) {}
+  try {
+    if (currentUser && ['ADMIN','COORDINADOR'].includes(currentUser.rol) && _cobroSinConfigurar() && !window._avisoCobro) {
+      window._avisoCobro = true;
+      setTimeout(() => showToast('Faltan los datos de cobro (IBAN y Bizum) en las propiedades del Apps Script: los mensajes de cobro saldrán con un aviso en su lugar.', 'error'), 2500);
+    }
+  } catch(_) {}
   DB.clientes             = raw.clientes             || [];
   DB.alumnos              = raw.alumnos              || [];
   DB.actividades          = raw.actividades          || [];
@@ -4342,9 +4349,19 @@ function _comSecHtml(key, icono, titulo, cuerpo, badge) {
   </div>`;
 }
 
-const _COM_BIZUM     = '[dato bancario retirado]';
-const _COM_IBAN      = '[dato bancario retirado]';
-const _COM_IBAN_AMPA = '[dato bancario retirado]'; // concepto: nombre+apellidos+curso del alumno
+// Datos de cobro: NO se guardan en el repositorio (es público). Vienen del Apps Script (propiedades del script
+// COM_BIZUM, COM_IBAN y COM_IBAN_AMPA) y se cargan con el resto de datos de administración.
+const _COM_SIN_CONFIG = '[SIN CONFIGURAR: avisa a administración]';
+let _COM_BIZUM     = _COM_SIN_CONFIG;
+let _COM_IBAN      = _COM_SIN_CONFIG;
+let _COM_IBAN_AMPA = _COM_SIN_CONFIG;   // concepto: nombre+apellidos+curso del alumno
+function _aplicarConfigCobro(cfg) {
+  cfg = cfg || {};
+  if (cfg.COM_BIZUM)     _COM_BIZUM     = String(cfg.COM_BIZUM);
+  if (cfg.COM_IBAN)      _COM_IBAN      = String(cfg.COM_IBAN);
+  if (cfg.COM_IBAN_AMPA) _COM_IBAN_AMPA = String(cfg.COM_IBAN_AMPA);
+}
+function _cobroSinConfigurar() { return _COM_IBAN === _COM_SIN_CONFIG || _COM_BIZUM === _COM_SIN_CONFIG; }
 
 const _COM_TIPOS = {
   COBRO:            { label: 'Cobro mensual',              icon: '💶', needsMes: true,  needsFinanciero: true  },

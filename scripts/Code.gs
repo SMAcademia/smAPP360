@@ -234,6 +234,19 @@ function getAllData(ligero) {
     abonados:                leer('ABONADOS', true),
     docsGasto:               leer('DOCS_GASTO', true),
     docsPersonal:            sheetToJSON(book, 'DOCS_PERSONAL'),
+    config:                  ligero ? {} : configCobro_(),
+  };
+}
+
+// Datos de cobro que se envian a las familias. Se guardan SOLO en las propiedades del script
+// (Configuracion del proyecto > Propiedades del script): COM_IBAN, COM_IBAN_AMPA y COM_BIZUM.
+// Nunca se escriben en el repositorio (es publico). Solo se devuelven en la carga de administracion.
+function configCobro_() {
+  var p = PropertiesService.getScriptProperties();
+  return {
+    COM_IBAN:      p.getProperty('COM_IBAN')      || '',
+    COM_IBAN_AMPA: p.getProperty('COM_IBAN_AMPA') || '',
+    COM_BIZUM:     p.getProperty('COM_BIZUM')     || ''
   };
 }
 
