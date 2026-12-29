@@ -12597,6 +12597,7 @@ function _matchPersonal(pdfNombre) {
 }
 
 function modalSubirNominas() {
+  window._snProcesando = false;
   _snPdfDoc = null; _snPdfBytes = null;
 
   openModal('Subir nóminas desde PDF', `
@@ -12758,9 +12759,13 @@ async function _subirNominasProcesar() {
   }).filter(a => a.monitorId);
 
   if (!asignaciones.length) { showToast('Asigna al menos una página', 'warn'); return; }
+  if (window._snProcesando) return;   // evita subir dos veces las mismas nóminas
+  window._snProcesando = true;
 
   const btn = document.getElementById('sn-btn-procesar');
   btn.disabled = true; btn.textContent = 'Subiendo…';
+  // openModal reactiva el botón a los 36 s y le devuelve el texto «Subir nóminas»: aquí la subida puede tardar más
+  clearTimeout(btn._unblockTimer); delete btn._origHTML;
   document.getElementById('sn-step2').style.display = 'none';
   document.getElementById('sn-step3').style.display = '';
   const wrap = document.getElementById('sn-progress-wrap');
@@ -12812,7 +12817,8 @@ async function _subirNominasProcesar() {
       if (nomExist) {
         await writeToSheet('NOMINAS', nominaRow, nomExist.ID || nomExist.ID_NOMINA);
       } else {
-        await writeToSheet('NOMINAS', nominaRow, null);
+        const wres = await writeToSheet('NOMINAS', nominaRow, null);
+        try { DB.nominas.push({ ...nominaRow, ID: (wres && (wres.id || wres.ID)) || '' }); } catch(_) {}   // la siguiente subida la verá como existente
       }
       li.innerHTML = `<span style="color:var(--g2);font-size:16px">✓</span><span>${esc(label)}</span>`;
       ok++;
@@ -12821,7 +12827,12 @@ async function _subirNominasProcesar() {
       errores++;
     }
   }
-  // Enviar avisos por email a las trabajadoras con email registrado
+  btn.textContent = 'Cerrar'; btn.disabled = false;
+  btn.onclick = () => { closeModal(); loadAllData().then(nominas); };
+  window._snProcesando = false;
+  showToast(`${ok} nómina${ok!==1?'s':''} procesada${ok!==1?'s':''}${errores?' · '+errores+' con error':''}`, errores?'warn':'success');
+  // Avisos por correo a las trabajadoras: en segundo plano, sin bloquear el botón «Cerrar»
+  (async () => {
   if (ok > 0) {
     const avisos = asignaciones
       .map(a => {
@@ -12840,9 +12851,7 @@ async function _subirNominasProcesar() {
     }
   }
 
-  btn.textContent = 'Cerrar'; btn.disabled = false;
-  btn.onclick = () => { closeModal(); loadAllData().then(nominas); };
-  showToast(`${ok} nómina${ok!==1?'s':''} procesada${ok!==1?'s':''}${errores?' · '+errores+' con error':''}`, errores?'warn':'success');
+  })();
 }
 
 function _driveFileId(url) {
